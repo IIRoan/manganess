@@ -22,6 +22,7 @@ import { decode } from 'html-entities';
 import { Alert } from 'react-native';
 import { offlineCacheService } from './offlineCacheService';
 import { logger } from '@/utils/logger';
+import { updateBookmarkIndex } from './bookmarkIndex';
 import {
   applyHeaderToMangaData,
   extractMangaHeader,
@@ -38,7 +39,6 @@ import {
 
 const MANGA_STORAGE_PREFIX = 'manga_';
 
-const BOOKMARK_KEYS_KEY = 'bookmarkKeys';
 const BOOKMARK_CHANGED_KEY = 'bookmarkChanged';
 
 const getNumericChapterValue = (chapter?: string): number | null => {
@@ -163,14 +163,10 @@ export async function removeBookmarkKeyFromIndex(
   }
 
   try {
-    const raw = await AsyncStorage.getItem(BOOKMARK_KEYS_KEY);
-    const bookmarkKeys: string[] = raw ? JSON.parse(raw) : [];
     const bookmarkKey = `bookmark_${normalizedId}`;
-    const nextKeys = bookmarkKeys.filter((key) => key !== bookmarkKey);
-
-    if (nextKeys.length !== bookmarkKeys.length) {
-      await AsyncStorage.setItem(BOOKMARK_KEYS_KEY, JSON.stringify(nextKeys));
-    }
+    await updateBookmarkIndex((keys) =>
+      keys.filter((key) => key !== bookmarkKey)
+    );
   } catch (error) {
     logger().warn('Storage', 'Failed to remove bookmark index entry', {
       mangaId: normalizedId,
@@ -181,33 +177,28 @@ export async function removeBookmarkKeyFromIndex(
 
 export async function pruneStaleBookmarkIndexEntries(): Promise<number> {
   try {
-    const raw = await AsyncStorage.getItem(BOOKMARK_KEYS_KEY);
-    if (!raw) {
-      return 0;
-    }
-
-    const bookmarkKeys: string[] = JSON.parse(raw);
-    const kept: string[] = [];
     let removed = 0;
+    await updateBookmarkIndex(async (bookmarkKeys) => {
+      const kept: string[] = [];
+      for (const key of bookmarkKeys) {
+        const id = key.replace('bookmark_', '');
+        if (!id) {
+          removed += 1;
+          continue;
+        }
 
-    for (const key of bookmarkKeys) {
-      const id = key.replace('bookmark_', '');
-      if (!id) {
-        removed += 1;
-        continue;
+        const manga = await AsyncStorage.getItem(
+          `${MANGA_STORAGE_PREFIX}${id}`
+        );
+        if (manga) {
+          kept.push(key);
+        } else {
+          removed += 1;
+        }
       }
 
-      const manga = await AsyncStorage.getItem(`${MANGA_STORAGE_PREFIX}${id}`);
-      if (manga) {
-        kept.push(key);
-      } else {
-        removed += 1;
-      }
-    }
-
-    if (removed > 0) {
-      await AsyncStorage.setItem(BOOKMARK_KEYS_KEY, JSON.stringify(kept));
-    }
+      return kept;
+    });
 
     return removed;
   } catch (error) {
@@ -223,11 +214,8 @@ async function persistMangaDataRecord(data: MangaData): Promise<void> {
     `${MANGA_STORAGE_PREFIX}${data.id}`,
     JSON.stringify(data)
   );
-  const keys = await AsyncStorage.getItem(BOOKMARK_KEYS_KEY);
-  const bookmarkKeys = keys ? JSON.parse(keys) : [];
-  if (data.bookmarkStatus && !bookmarkKeys.includes(`bookmark_${data.id}`)) {
-    bookmarkKeys.push(`bookmark_${data.id}`);
-    await AsyncStorage.setItem(BOOKMARK_KEYS_KEY, JSON.stringify(bookmarkKeys));
+  if (data.bookmarkStatus) {
+    await updateBookmarkIndex((keys) => [...keys, `bookmark_${data.id}`]);
   }
   await AsyncStorage.setItem(BOOKMARK_CHANGED_KEY, 'true');
 }
@@ -489,17 +477,9 @@ export const removeBookmark = async (
   try {
     await AsyncStorage.removeItem(`${MANGA_STORAGE_PREFIX}${id}`);
 
-    const keys = await AsyncStorage.getItem(BOOKMARK_KEYS_KEY);
-    if (keys) {
-      const bookmarkKeys = JSON.parse(keys);
-      const updatedKeys = bookmarkKeys.filter(
-        (key: string) => key !== `bookmark_${id}`
-      );
-      await AsyncStorage.setItem(
-        BOOKMARK_KEYS_KEY,
-        JSON.stringify(updatedKeys)
-      );
-    }
+    await updateBookmarkIndex((keys) =>
+      keys.filter((key) => key !== `bookmark_${id}`)
+    );
 
     // Update offline cache to mark as not bookmarked
     await offlineCacheService.updateMangaBookmarkStatus(id, false);
@@ -529,10 +509,9 @@ export const replaceBookmark = async (
   const normalizedSourceId = sourceId.trim();
   const normalizedTargetId = replacement.id.trim();
 
-  const [sourceManga, targetManga, rawKeys] = await Promise.all([
+  const [sourceManga, targetManga] = await Promise.all([
     getMangaData(normalizedSourceId),
     getMangaData(normalizedTargetId),
-    AsyncStorage.getItem(BOOKMARK_KEYS_KEY),
   ]);
 
   if (!sourceManga) {
@@ -590,15 +569,10 @@ export const replaceBookmark = async (
     );
   }
 
-  const existingKeys: string[] = rawKeys ? JSON.parse(rawKeys) : [];
-  const updatedKeys = Array.from(
-    new Set([
-      ...existingKeys.filter((key) => key !== `bookmark_${normalizedSourceId}`),
-      `bookmark_${normalizedTargetId}`,
-    ])
-  );
-
-  await AsyncStorage.setItem(BOOKMARK_KEYS_KEY, JSON.stringify(updatedKeys));
+  await updateBookmarkIndex((existingKeys) => [
+    ...existingKeys.filter((key) => key !== `bookmark_${normalizedSourceId}`),
+    `bookmark_${normalizedTargetId}`,
+  ]);
   await AsyncStorage.setItem(BOOKMARK_CHANGED_KEY, 'true');
 
   try {

@@ -43,6 +43,7 @@ class DownloadQueueService implements DownloadQueue {
   private static instance: DownloadQueueService;
   private state: QueueState;
   private initialized: boolean = false;
+  private initializing: Promise<void> | null = null;
   private saveTimer: any = null;
   private static readonly SAVE_DEBOUNCE_MS = 2000;
 
@@ -82,12 +83,18 @@ class DownloadQueueService implements DownloadQueue {
 
   async initialize(): Promise<void> {
     if (this.initialized) return;
+    if (this.initializing) return this.initializing;
+    this.initializing = this.initializeQueue().finally(() => {
+      this.initializing = null;
+    });
+    return this.initializing;
+  }
 
+  private async initializeQueue(): Promise<void> {
     try {
-      this.initialized = true;
-
       await this.loadQueueFromStorage();
       await this.setupAppStateHandling();
+      this.initialized = true;
 
       if (isDebugEnabled()) {
         console.log('Download queue service initialized');
@@ -460,6 +467,26 @@ class DownloadQueueService implements DownloadQueue {
 
   // --- Standard Public API ---
 
+  /** Manager notifications update bookkeeping without calling the manager again. */
+  async updateDownloadState(
+    downloadId: string,
+    status: DownloadStatus
+  ): Promise<void> {
+    await this.initialize();
+    const active = this.state.activeDownloads.get(downloadId);
+    if (status === DownloadStatus.CANCELLED) {
+      this.state.items = this.state.items.filter(
+        (item) => item.id !== downloadId
+      );
+      this.state.activeDownloads.delete(downloadId);
+    } else if (active) {
+      active.status = status;
+      active.updatedAt = Date.now();
+    }
+    this.scheduleSave();
+    this.notifyListeners();
+  }
+
   async pauseQueue(): Promise<void> {
     await this.initialize();
     this.state.isPaused = true;
@@ -493,10 +520,6 @@ class DownloadQueueService implements DownloadQueue {
   async cancelDownload(downloadId: string): Promise<void> {
     const downloadManagerService = this.getDownloadManagerService();
     await downloadManagerService.cancelDownload(downloadId);
-    // Also remove from items if present
-    this.state.items = this.state.items.filter((i) => i.id !== downloadId);
-    this.scheduleSave();
-    this.notifyListeners();
   }
 
   async getQueueStatus(): Promise<QueueStatus> {

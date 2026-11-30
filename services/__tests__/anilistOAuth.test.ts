@@ -9,6 +9,9 @@ import {
   getAuthData,
   clearAuthData,
 } from '../anilistAuthService';
+import { isDebugEnabled } from '@/constants/env';
+
+jest.mock('@/constants/env', () => ({ isDebugEnabled: jest.fn(() => false) }));
 
 jest.mock('expo-web-browser', () => ({
   openAuthSessionAsync: jest.fn(),
@@ -70,6 +73,24 @@ describe('anilistOAuth', () => {
     );
     expect(saveAuthData).not.toHaveBeenCalled();
   });
+
+  it.each([true, false])(
+    'never logs access tokens with debug=%s',
+    async (debug) => {
+      (isDebugEnabled as jest.Mock).mockReturnValue(debug);
+      mockOpenAuthSessionAsync.mockResolvedValue({
+        type: 'success',
+        url: 'com.iroan.manganess://oauth#access_token=sensitive-test-token&expires_in=3600',
+      });
+      await loginWithAniList();
+      expect(
+        JSON.stringify((console.log as jest.Mock).mock.calls)
+      ).not.toContain('sensitive-test-token');
+      expect(saveAuthData).toHaveBeenCalledWith(
+        expect.objectContaining({ accessToken: 'sensitive-test-token' })
+      );
+    }
+  );
 
   it('logs out by clearing auth data', async () => {
     await logout();

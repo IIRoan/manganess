@@ -26,7 +26,7 @@ EcosystemProvider (app/_layout.tsx)
 ├── bookmarkListAtom   → persisted, loads all bookmarks on init
 ├── bookmarkAtomFamily → per-manga, persisted to manga_${id}
 ├── downloadManagerAtom → tracks active/paused downloads
-├── downloadQueueAtom  → manages download queue + concurrency
+├── downloadQueueAtom  → observes downloadQueueService
 └── offlineCacheAtom   → persisted cache for offline browsing
 ```
 
@@ -42,7 +42,7 @@ bookmarkListAtom
   └── bookmarkAtomFamily (per-manga instances)
 
 downloadQueueAtom
-  └── downloadManagerAtom (executes queued downloads)
+  └── downloadQueueService (executes and persists queued downloads)
 
 offlineCacheAtom (independent, integrates with networkAtom via hooks)
 ```
@@ -55,6 +55,10 @@ offlineCacheAtom (independent, integrates with networkAtom via hooks)
 
 **File**: `atoms/settingsAtom.ts`  
 **Persistence**: `AsyncStorage` key `app_settings`
+
+The atom and `settingsService` share `settingsStorage` for serialized updates.
+Each update merges against the latest stored record, and subscribers receive
+changes from both callers so theme changes preserve reader preferences.
 
 Manages all app-wide settings with defaults and legacy migration support.
 
@@ -286,9 +290,11 @@ const allActive = useActiveDownloads();
 ### downloadQueueAtom
 
 **File**: `atoms/downloadQueueAtom.ts`  
-**Persistence**: queue state to AsyncStorage
+**Persistence**: owned by `downloadQueueService` in AsyncStorage
 
-Manages the download queue, respects `maxConcurrentDownloads` from settings, and auto-starts next download when one completes.
+Observes the service queue and forwards queue actions to it. The service owns
+execution, concurrency, restart recovery, and persistence; subscribing to the
+atom does not create a second queue or a second storage format.
 
 **State shape**:
 
@@ -363,40 +369,13 @@ const homeData = useCachedHomeData();
 
 ## Creating New Atoms
 
-### Basic atom with persistence
+### Persisted atoms
 
-```typescript
-// atoms/myAtom.ts
-import { atom, injectStore, injectEffect, api } from '@zedux/react';
-import { asyncStoragePlugin } from '@/atoms/plugins/asyncStoragePlugin';
-import { logger } from '@/utils/logger';
-
-interface MyAtomState {
-  value: string;
-  count: number;
-}
-
-const DEFAULT_STATE: MyAtomState = { value: '', count: 0 };
-
-export const myAtom = atom('myAtom', () => {
-  const store = injectStore<MyAtomState>(DEFAULT_STATE);
-
-  // Persist to AsyncStorage with 300ms debounce
-  injectEffect(() => {
-    const plugin = asyncStoragePlugin({
-      key: 'my_atom_key',
-      debounceMs: 300,
-    });
-    return plugin(store as any);
-  }, []);
-
-  const setValue = (value: string) => {
-    store.setState((prev) => ({ ...prev, value }));
-  };
-
-  return api(store).setExports({ setValue });
-});
-```
+Keep shared storage writes in a service and subscribe to its updates from the atom.
+See [settingsAtom](../atoms/settingsAtom.ts) and
+[settingsStorage](../services/settingsStorage.ts) for serialized writes, loading,
+and subscription cleanup. Merge updates against the latest stored record so
+concurrent writers preserve each other's fields.
 
 ### Reactive atom (subscribes to external events)
 

@@ -64,10 +64,19 @@ jest.mock('@/services/anilistService', () => ({
   isLoggedInToAniList: jest.fn().mockResolvedValue(false),
 }));
 
-jest.mock('@/services/bookmarkService', () => ({
-  getMangaData: jest.fn(),
-  setMangaData: jest.fn(),
-}));
+jest.mock('@/services/bookmarkService', () => {
+  const getMangaData = jest.fn();
+  const setMangaData = jest.fn();
+  return {
+    getMangaData,
+    setMangaData,
+    updateMangaData: jest.fn(async (id: string, updater: any) => {
+      const next = await updater(await getMangaData(id));
+      if (next) await setMangaData(next);
+      return next;
+    }),
+  };
+});
 
 jest.mock('@/services/readChapterService', () => ({
   setLastReadManga: jest.fn(),
