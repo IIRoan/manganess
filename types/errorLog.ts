@@ -1,10 +1,7 @@
 export type ErrorLogLevel = 'warn' | 'error';
 
 export type ErrorLogSource =
-  | 'logger'
-  | 'react'
-  | 'global'
-  | 'unhandledrejection';
+  'logger' | 'react' | 'global' | 'unhandledrejection';
 
 export interface ErrorLogRuntimeContext {
   platform: string;

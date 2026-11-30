@@ -128,7 +128,7 @@ export function mangaDataToHeader(
     reviewCount: mangaData.reviewCount ?? '',
     bannerImage: mangaData.bannerImage,
     ...(typeof mangaData.totalChapters === 'number' &&
-      mangaData.totalChapters > 0
+    mangaData.totalChapters > 0
       ? { totalChapters: mangaData.totalChapters }
       : {}),
     ...(mangaData.type ? { type: mangaData.type } : {}),
@@ -166,11 +166,11 @@ export function applyHeaderToMangaData(
     ...(details.type ? { type: details.type } : {}),
     ...(typeof details.totalChapters === 'number' && details.totalChapters > 0
       ? {
-        totalChapters: Math.max(
-          details.totalChapters,
-          existing.totalChapters ?? 0
-        ),
-      }
+          totalChapters: Math.max(
+            details.totalChapters,
+            existing.totalChapters ?? 0
+          ),
+        }
       : {}),
     lastUpdated: Date.now(),
   };

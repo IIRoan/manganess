@@ -213,7 +213,12 @@ describe('MangaFireVrfHost', () => {
 
     act(() => {
       latestWebViewProps.onMessage?.({
-        nativeEvent: { data: JSON.stringify({ type: 'challenge', title: 'Just a moment...' }) },
+        nativeEvent: {
+          data: JSON.stringify({
+            type: 'challenge',
+            title: 'Just a moment...',
+          }),
+        },
       });
     });
 
@@ -243,7 +248,10 @@ describe('MangaFireVrfHost', () => {
     act(() => {
       latestWebViewProps.onMessage?.({
         nativeEvent: {
-          data: JSON.stringify({ type: 'challenge', title: 'Just a moment...' }),
+          data: JSON.stringify({
+            type: 'challenge',
+            title: 'Just a moment...',
+          }),
         },
       });
     });

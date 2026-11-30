@@ -67,7 +67,10 @@ export async function setSourceEnabled(
   } else {
     disabled.add(sourceId);
   }
-  await AsyncStorage.setItem(DISABLED_SOURCES_KEY, JSON.stringify([...disabled]));
+  await AsyncStorage.setItem(
+    DISABLED_SOURCES_KEY,
+    JSON.stringify([...disabled])
+  );
 }
 
 /** Searches every enabled source. One failing source never hides the others. */

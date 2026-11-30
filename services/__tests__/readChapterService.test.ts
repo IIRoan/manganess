@@ -261,7 +261,11 @@ describe('readChapterService', () => {
         .mockImplementationOnce(actual.updateMangaData);
       await AsyncStorage.setItem(
         'manga_m1',
-        JSON.stringify({ id: 'm1', title: 'Manga', readChapters: ['1', '2', '3'] })
+        JSON.stringify({
+          id: 'm1',
+          title: 'Manga',
+          readChapters: ['1', '2', '3'],
+        })
       );
 
       // Both taps captured the same list before either save finished.

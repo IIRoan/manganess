@@ -867,8 +867,10 @@ class ImageCache {
             if (entry.context === 'search') searchCount++;
             if (entry.context === 'download') downloadCount++;
 
-            if (entry.lastUpdated < oldestEntry) oldestEntry = entry.lastUpdated;
-            if (entry.lastUpdated > newestEntry) newestEntry = entry.lastUpdated;
+            if (entry.lastUpdated < oldestEntry)
+              oldestEntry = entry.lastUpdated;
+            if (entry.lastUpdated > newestEntry)
+              newestEntry = entry.lastUpdated;
           }
         } catch {
           // Skip entries with inaccessible paths (e.g. missing permissions or stale references)

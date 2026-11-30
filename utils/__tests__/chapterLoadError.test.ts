@@ -2,9 +2,12 @@ import { getChapterLoadErrorInfo } from '../chapterLoadError';
 
 describe('getChapterLoadErrorInfo', () => {
   it('explains rate limits with retry', () => {
-    const info = getChapterLoadErrorInfo({ response: { status: 429 } }, {
-      chapterNumber: '261',
-    });
+    const info = getChapterLoadErrorInfo(
+      { response: { status: 429 } },
+      {
+        chapterNumber: '261',
+      }
+    );
 
     expect(info.title).toMatch(/busy/i);
     expect(info.message).toMatch(/try again/i);
@@ -12,9 +15,12 @@ describe('getChapterLoadErrorInfo', () => {
   });
 
   it('explains forbidden / blocked requests', () => {
-    const info = getChapterLoadErrorInfo({ response: { status: 403 } }, {
-      chapterNumber: '12',
-    });
+    const info = getChapterLoadErrorInfo(
+      { response: { status: 403 } },
+      {
+        chapterNumber: '12',
+      }
+    );
 
     expect(info.title).toMatch(/blocked/i);
     expect(info.canRetry).toBe(true);
@@ -25,7 +31,9 @@ describe('getChapterLoadErrorInfo', () => {
       {
         response: {
           status: 404,
-          data: { message: 'No query results for model [App\\Models\\Chapter].' },
+          data: {
+            message: 'No query results for model [App\\Models\\Chapter].',
+          },
         },
         message: 'Request failed with status code 404',
       },

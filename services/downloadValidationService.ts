@@ -39,10 +39,7 @@ export interface ChapterValidationResult {
   imageResults: Map<number, ImageValidationResult>;
   integrityScore: number; // 0-100 score
   recommendedAction:
-    | 'none'
-    | 'redownload_corrupted'
-    | 'redownload_all'
-    | 'manual_check';
+    'none' | 'redownload_corrupted' | 'redownload_all' | 'manual_check';
 }
 
 export interface IntegrityCheckOptions {

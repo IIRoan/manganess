@@ -86,8 +86,11 @@ export function useAppUpdates(): UseAppUpdatesReturn {
       setLastResult(result);
       return result;
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      logger().error('Service', 'Error checking for update', { error: errorMessage });
+      const errorMessage =
+        error instanceof Error ? error.message : 'Unknown error';
+      logger().error('Service', 'Error checking for update', {
+        error: errorMessage,
+      });
 
       setUpdateStatus((prev) => ({
         ...prev,
@@ -123,8 +126,11 @@ export function useAppUpdates(): UseAppUpdatesReturn {
         setLastResult(result);
         return result;
       } catch (error) {
-        const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-        logger().error('Service', 'Error in update flow', { error: errorMessage });
+        const errorMessage =
+          error instanceof Error ? error.message : 'Unknown error';
+        logger().error('Service', 'Error in update flow', {
+          error: errorMessage,
+        });
 
         const errorResult: UpdateResult = {
           success: false,
@@ -155,8 +161,11 @@ export function useAppUpdates(): UseAppUpdatesReturn {
       setLastResult(result);
       return result;
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      logger().error('Service', 'Error applying update', { error: errorMessage });
+      const errorMessage =
+        error instanceof Error ? error.message : 'Unknown error';
+      logger().error('Service', 'Error applying update', {
+        error: errorMessage,
+      });
 
       const errorResult: UpdateResult = {
         success: false,
@@ -184,8 +193,11 @@ export function useAppUpdates(): UseAppUpdatesReturn {
       setLastResult(result);
       return result;
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      logger().error('Service', 'Error during update and reload', { error: errorMessage });
+      const errorMessage =
+        error instanceof Error ? error.message : 'Unknown error';
+      logger().error('Service', 'Error during update and reload', {
+        error: errorMessage,
+      });
 
       const errorResult: UpdateResult = {
         success: false,
@@ -196,7 +208,8 @@ export function useAppUpdates(): UseAppUpdatesReturn {
     }
   }, []);
 
-  const isUpdateInProgress = updateStatus.isChecking || updateStatus.isDownloading;
+  const isUpdateInProgress =
+    updateStatus.isChecking || updateStatus.isDownloading;
 
   return {
     // State

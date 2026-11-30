@@ -76,9 +76,7 @@ describe('chapterListDedupe', () => {
         [{ number: '10', type: 'official', url: '/o' }]
       );
 
-      expect(merged).toEqual([
-        { number: '10', type: 'official', url: '/o' },
-      ]);
+      expect(merged).toEqual([{ number: '10', type: 'official', url: '/o' }]);
     });
 
     it('appends new numbers without dropping prior ones', () => {

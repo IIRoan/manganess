@@ -60,7 +60,11 @@ async function fetchAndStore(url: string): Promise<string> {
   const file = getCachedFile(url);
 
   const existing = file.info();
-  if (existing.exists && typeof existing.size === 'number' && existing.size > 0) {
+  if (
+    existing.exists &&
+    typeof existing.size === 'number' &&
+    existing.size > 0
+  ) {
     return file.uri;
   }
 

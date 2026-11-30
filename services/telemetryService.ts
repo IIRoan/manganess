@@ -1,5 +1,9 @@
 import { requireOptionalNativeModule } from 'expo-modules-core';
-import { getTelemetryProject, getTelemetryUrl, isTelemetryEnabled } from '@/constants/telemetry';
+import {
+  getTelemetryProject,
+  getTelemetryUrl,
+  isTelemetryEnabled,
+} from '@/constants/telemetry';
 import type { TelemetryEvent } from '@/types/telemetry';
 import { collectTelemetryRuntime } from '@/utils/collectTelemetryRuntime';
 import { sanitizeTelemetryRoute } from '@/utils/sanitizeTelemetryRoute';

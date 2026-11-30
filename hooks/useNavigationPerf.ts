@@ -21,8 +21,9 @@ export function useNavigationPerf() {
     }
 
     startRef.current =
-      (globalThis as { performance?: { now?: () => number } }).performance
-        ?.now?.() ?? Date.now();
+      (
+        globalThis as { performance?: { now?: () => number } }
+      ).performance?.now?.() ?? Date.now();
     if (isDebugEnabled()) {
       log.info('Navigation', 'routeChangeStart', { from, to });
     }
@@ -31,12 +32,14 @@ export function useNavigationPerf() {
       requestAnimationFrame(() => {
         const start =
           startRef.current ??
-          (globalThis as { performance?: { now?: () => number } }).performance
-            ?.now?.() ??
+          (
+            globalThis as { performance?: { now?: () => number } }
+          ).performance?.now?.() ??
           Date.now();
         const dur =
-          ((globalThis as { performance?: { now?: () => number } }).performance
-            ?.now?.() ?? Date.now()) - start;
+          ((
+            globalThis as { performance?: { now?: () => number } }
+          ).performance?.now?.() ?? Date.now()) - start;
         const durationMs = Math.round(dur);
         reportMetric({
           name: 'navigation',

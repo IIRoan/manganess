@@ -16,5 +16,7 @@ export function stripHtmlToText(input: string): string {
 
   const withoutTags = withLineBreaks.replace(/<|>/g, '');
 
-  return decode(withoutTags).replace(/\n{3,}/g, '\n\n').trim();
+  return decode(withoutTags)
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }

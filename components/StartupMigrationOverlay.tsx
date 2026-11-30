@@ -17,10 +17,9 @@ interface StartupMigrationOverlayProps {
   visible: boolean;
 }
 
-export const StartupMigrationOverlay: React.FC<StartupMigrationOverlayProps> = ({
-  progress,
-  visible,
-}) => {
+export const StartupMigrationOverlay: React.FC<
+  StartupMigrationOverlayProps
+> = ({ progress, visible }) => {
   const { theme } = useTheme();
   const systemColorScheme = useColorScheme() as ColorScheme;
   const colorScheme =

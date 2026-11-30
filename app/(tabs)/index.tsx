@@ -38,10 +38,7 @@ import { useMarkInteractive } from '@/hooks/useMarkInteractive';
 import { useLibraryRefresh } from '@/hooks/useLibraryRefresh';
 import { useParallaxScroll, ParallaxImage } from '@/components/ParallaxLayout';
 import { navigateToMangaDetails } from '@/utils/mangaOpenNavigation';
-import {
-  isProviderDownError,
-  PROVIDER_DOWN_MESSAGE,
-} from '@/utils/httpErrors';
+import { isProviderDownError, PROVIDER_DOWN_MESSAGE } from '@/utils/httpErrors';
 import { mangaFireVrfBridge } from '@/services/mangaFireVrfBridge';
 import { probeMangaFireOriginStatus } from '@/utils/mangaFireHealth';
 import { useToast } from '@/hooks/useToast';
@@ -389,7 +386,10 @@ export default function HomeScreen() {
   useFocusEffect(
     useCallback(() => {
       return scheduleIdle(() => {
-        if (Date.now() - lastRecentReadFetchAtRef.current < RECENT_READ_FOCUS_THROTTLE_MS) {
+        if (
+          Date.now() - lastRecentReadFetchAtRef.current <
+          RECENT_READ_FOCUS_THROTTLE_MS
+        ) {
           return;
         }
         void fetchRecentlyReadManga(false);
@@ -652,8 +652,7 @@ export default function HomeScreen() {
     scrollY,
   ]);
 
-  const hasHomeData =
-    mostViewedManga.length > 0 || newReleases.length > 0;
+  const hasHomeData = mostViewedManga.length > 0 || newReleases.length > 0;
 
   if (isLoading && !isProviderDown) {
     return (

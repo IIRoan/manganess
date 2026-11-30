@@ -44,10 +44,7 @@ export function resolveHasNextChapter(options: {
     return false;
   }
 
-  if (
-    typeof options.totalChapters === 'number' &&
-    options.totalChapters > 0
-  ) {
+  if (typeof options.totalChapters === 'number' && options.totalChapters > 0) {
     return current < options.totalChapters;
   }
 

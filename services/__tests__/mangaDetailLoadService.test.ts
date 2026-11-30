@@ -59,8 +59,12 @@ describe('mangaDetailLoadService', () => {
         .filter((phase) => phase.blocking)
         .map((phase) => phase.phase);
 
-      expect(blockingPhases).toContain(MANGA_DETAIL_LOAD_PHASES.LOCAL_HYDRATION);
-      expect(blockingPhases).toContain(MANGA_DETAIL_LOAD_PHASES.NETWORK_DETAILS);
+      expect(blockingPhases).toContain(
+        MANGA_DETAIL_LOAD_PHASES.LOCAL_HYDRATION
+      );
+      expect(blockingPhases).toContain(
+        MANGA_DETAIL_LOAD_PHASES.NETWORK_DETAILS
+      );
       expect(plan.canRenderImmediately).toBe(false);
       expect(plan.shouldBlockOnNetwork).toBe(true);
     });
@@ -161,8 +165,10 @@ describe('mangaDetailLoadService', () => {
 
   describe('measurePhase', () => {
     it('records how long each load phase takes', async () => {
-      const timings: Array<{ phase: MangaDetailLoadPhase; durationMs: number }> =
-        [];
+      const timings: Array<{
+        phase: MangaDetailLoadPhase;
+        durationMs: number;
+      }> = [];
 
       await measurePhase(
         MANGA_DETAIL_LOAD_PHASES.LOCAL_HYDRATION,
@@ -178,8 +184,10 @@ describe('mangaDetailLoadService', () => {
     });
 
     it('keeps local hydration much faster than simulated network refresh', async () => {
-      const timings: Array<{ phase: MangaDetailLoadPhase; durationMs: number }> =
-        [];
+      const timings: Array<{
+        phase: MangaDetailLoadPhase;
+        durationMs: number;
+      }> = [];
 
       await measurePhase(
         MANGA_DETAIL_LOAD_PHASES.LOCAL_HYDRATION,

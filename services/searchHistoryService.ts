@@ -52,7 +52,10 @@ export async function removeSearchHistoryItem(query: string): Promise<void> {
     const filteredHistory = history.filter(
       (item) => item.query.toLowerCase() !== query.toLowerCase()
     );
-    await AsyncStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(filteredHistory));
+    await AsyncStorage.setItem(
+      SEARCH_HISTORY_KEY,
+      JSON.stringify(filteredHistory)
+    );
   } catch (error) {
     logger().error('Service', 'Error removing search history item', { error });
   }

@@ -522,8 +522,8 @@ export const fetchMangaDetails = async (
         chapters: mappedChapters,
         ...(typeof totalChapters === 'number' && totalChapters > 0
           ? {
-            totalChapters: Math.max(totalChapters, mappedChapters.length),
-          }
+              totalChapters: Math.max(totalChapters, mappedChapters.length),
+            }
           : {}),
       };
     };
@@ -576,21 +576,21 @@ export const fetchMangaDetails = async (
 
   const details = useUncachedPath
     ? await performanceMonitor.measureAsync(
-      `fetchMangaDetails:${normalizedId}`,
-      loadDetails
-    )
+        `fetchMangaDetails:${normalizedId}`,
+        loadDetails
+      )
     : await scheduleMangaFireRequest(
-      detailsCacheKey,
-      () =>
-        performanceMonitor.measureAsync(
-          `fetchMangaDetails:${normalizedId}`,
-          loadDetails
-        ),
-      {
-        ttlMs: REQUEST_HUB_TTLS.mangaDetails,
-        ...(options?.force ? { force: true } : {}),
-      }
-    );
+        detailsCacheKey,
+        () =>
+          performanceMonitor.measureAsync(
+            `fetchMangaDetails:${normalizedId}`,
+            loadDetails
+          ),
+        {
+          ttlMs: REQUEST_HUB_TTLS.mangaDetails,
+          ...(options?.force ? { force: true } : {}),
+        }
+      );
 
   // Only prime the full-details cache when we fetched every chapter page.
   if (
@@ -730,8 +730,8 @@ export const parseMangaDetails = (html: string): MangaDetails => {
     ? modernAuthors
     : authorMatch?.[1]
       ? authorMatch[1]
-        .match(/<a[^>]*>(.*?)<\/a>/g)
-        ?.map((a) => stripHtmlToText(a)) || []
+          .match(/<a[^>]*>(.*?)<\/a>/g)
+          ?.map((a) => stripHtmlToText(a)) || []
       : [];
 
   const publishedFromBadges = badgesBlock?.match(/\b((?:19|20)\d{2})\b/)?.[1];
@@ -754,8 +754,8 @@ export const parseMangaDetails = (html: string): MangaDetails => {
     ? modernGenres
     : genresMatch?.[1]
       ? genresMatch[1]
-        .match(/<a[^>]*>(.*?)<\/a>/g)
-        ?.map((a) => stripHtmlToText(a)) || []
+          .match(/<a[^>]*>(.*?)<\/a>/g)
+          ?.map((a) => stripHtmlToText(a)) || []
       : [];
 
   const rating =

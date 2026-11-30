@@ -1,10 +1,4 @@
-import {
-  useState,
-  useEffect,
-  useRef,
-  useCallback,
-  useMemo,
-} from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
   Text,
   StyleSheet,
@@ -200,10 +194,7 @@ export default function ReaderRetryImage({
   if (status === 'failed') {
     return (
       <Pressable
-        style={[
-          styles.placeholder,
-          { height: Math.max(fallbackHeight, 120) },
-        ]}
+        style={[styles.placeholder, { height: Math.max(fallbackHeight, 120) }]}
         onPress={handleManualRetry}
         accessibilityRole="button"
         accessibilityLabel={`Page ${pageNumber} failed to load. Tap to retry.`}
@@ -213,7 +204,9 @@ export default function ReaderRetryImage({
           size={28}
           color={colors.secondaryText}
         />
-        <Text style={styles.placeholderText}>Page {pageNumber} failed to load</Text>
+        <Text style={styles.placeholderText}>
+          Page {pageNumber} failed to load
+        </Text>
         <Text style={styles.placeholderHint}>Tap to retry</Text>
       </Pressable>
     );

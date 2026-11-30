@@ -83,7 +83,8 @@ export function getChapterLoadErrorInfo(
 
   return {
     title: `Couldn’t load ${label.toLowerCase()}`,
-    message: 'Something went wrong while loading pages. You can retry or go back.',
+    message:
+      'Something went wrong while loading pages. You can retry or go back.',
     canRetry: true,
   };
 }

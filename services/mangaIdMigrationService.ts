@@ -1,12 +1,19 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { searchTitles, titleExists, fetchTitleDetailsIfExists } from '@/services/mangaFireApi';
+import {
+  searchTitles,
+  titleExists,
+  fetchTitleDetailsIfExists,
+} from '@/services/mangaFireApi';
 import {
   getMangaData,
   replaceBookmark,
   setMangaData,
   removeBookmarkKeyFromIndex,
 } from '@/services/bookmarkService';
-import { getLastReadManga, setLastReadManga } from '@/services/readChapterService';
+import {
+  getLastReadManga,
+  setLastReadManga,
+} from '@/services/readChapterService';
 import { offlineCacheService } from '@/services/offlineCacheService';
 import { logger } from '@/utils/logger';
 import { isSourceMangaId } from '@/services/sources/types';
@@ -173,13 +180,10 @@ export async function resolveStoredMangaId(
 
   const log = logger();
   const hidCandidate = extractHidFromCompositeId(normalizedId);
-  const isComposite = Boolean(
-    hidCandidate && hidCandidate !== normalizedId
-  );
+  const isComposite = Boolean(hidCandidate && hidCandidate !== normalizedId);
 
-  const lookupIds = isComposite && hidCandidate
-    ? [hidCandidate]
-    : [normalizedId];
+  const lookupIds =
+    isComposite && hidCandidate ? [hidCandidate] : [normalizedId];
 
   for (const candidateId of lookupIds) {
     try {
@@ -196,8 +200,7 @@ export async function resolveStoredMangaId(
     }
   }
 
-  const legacyLookupId =
-    extractSlugFromLegacyId(normalizedId) || normalizedId;
+  const legacyLookupId = extractSlugFromLegacyId(normalizedId) || normalizedId;
   const legacyResolution = await resolveLegacyMangaId(
     legacyLookupId,
     hintTitle

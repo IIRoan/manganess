@@ -1398,8 +1398,8 @@ export default function SettingsScreen() {
             />
           </View>
           <Text style={styles.settingHint}>
-            Adds a Debug tab with Expo update info and a saved error log you
-            can copy or share after a failed manga load. Restart the app after
+            Adds a Debug tab with Expo update info and a saved error log you can
+            copy or share after a failed manga load. Restart the app after
             changing this.
           </Text>
         </Reanimated.View>

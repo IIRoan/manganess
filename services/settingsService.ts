@@ -1,5 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { setMangaData, getMangaData, removeBookmarkKeyFromIndex } from './bookmarkService';
+import {
+  setMangaData,
+  getMangaData,
+  removeBookmarkKeyFromIndex,
+} from './bookmarkService';
 import { fetchMangaDetails } from './mangaFireService';
 import { resolveStoredMangaId } from './mangaIdMigrationService';
 import { imageCache } from './CacheImages';
@@ -391,7 +395,9 @@ export async function refreshMangaImages(): Promise<{
 
       if (mangaData) {
         try {
-          const newMangaDetails = await fetchMangaDetails(mangaId, { force: true });
+          const newMangaDetails = await fetchMangaDetails(mangaId, {
+            force: true,
+          });
           if (newMangaDetails?.bannerImage) {
             await setMangaData({
               ...mangaData,
@@ -534,9 +540,7 @@ export async function migrateToNewStorage(): Promise<{
       };
     }
 
-    const parts = [
-      `Migrated ${migratedCount} manga to the new storage format`,
-    ];
+    const parts = [`Migrated ${migratedCount} manga to the new storage format`];
 
     if (remappedCount > 0) {
       parts.push(`${remappedCount} updated to new MangaFire links`);

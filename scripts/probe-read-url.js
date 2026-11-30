@@ -10,7 +10,9 @@ const headers = {
 
 async function main() {
   const js = (
-    await axios.get('https://s.mfcdn.nl/build/mf/assets/main-thybvr-LXBS2lak.js')
+    await axios.get(
+      'https://s.mfcdn.nl/build/mf/assets/main-thybvr-LXBS2lak.js'
+    )
   ).data;
 
   for (const needle of ['/read/', 'ajax/read', 'chapter/', 'getChapter']) {
@@ -57,7 +59,9 @@ async function main() {
       headers: { ...headers, Accept: 'text/html' },
       validateStatus: () => true,
     });
-    console.log(`\n${url} -> ${r.status} len ${String(r.data).length} app-root ${String(r.data).includes('app-root')}`);
+    console.log(
+      `\n${url} -> ${r.status} len ${String(r.data).length} app-root ${String(r.data).includes('app-root')}`
+    );
   }
 }
 

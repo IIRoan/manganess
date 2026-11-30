@@ -124,12 +124,7 @@ const BatchDownloadBar: React.FC<BatchDownloadBarProps> = ({
     if (isManagingDownloads) return null;
     if (hasFailures) return '!';
     return null;
-  }, [
-    hasFailures,
-    isManagingDownloads,
-    state.progress,
-    state.status,
-  ]);
+  }, [hasFailures, isManagingDownloads, state.progress, state.status]);
 
   const openPlanner = () => {
     if (isProcessing) return;
@@ -302,11 +297,7 @@ const BatchDownloadBar: React.FC<BatchDownloadBarProps> = ({
             accessibilityRole="button"
             accessibilityLabel="Retry failed chapter downloads"
           >
-            <Ionicons
-              name="refresh-outline"
-              size={14}
-              color={colors.primary}
-            />
+            <Ionicons name="refresh-outline" size={14} color={colors.primary} />
             <Text style={styles.retryText}>Retry failed chapters</Text>
           </TouchableOpacity>
         ) : null}

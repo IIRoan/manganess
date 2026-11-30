@@ -23,9 +23,10 @@ const FILE_VERSION = 1 as const;
 
 type RNErrorUtils = {
   getGlobalHandler?: () =>
-    | ((error: Error, isFatal?: boolean) => void)
-    | undefined;
-  setGlobalHandler?: (handler: (error: Error, isFatal?: boolean) => void) => void;
+    ((error: Error, isFatal?: boolean) => void) | undefined;
+  setGlobalHandler?: (
+    handler: (error: Error, isFatal?: boolean) => void
+  ) => void;
 };
 
 function truncate(value: string, max = MAX_SERIALIZED_CHARS): string {
@@ -153,9 +154,9 @@ class ErrorLogService {
       data instanceof Error
         ? data
         : data &&
-          typeof data === 'object' &&
-          'error' in data &&
-          (data as { error?: unknown }).error instanceof Error
+            typeof data === 'object' &&
+            'error' in data &&
+            (data as { error?: unknown }).error instanceof Error
           ? (data as { error: Error }).error
           : undefined;
     const stack = nestedError?.stack;
@@ -294,20 +295,21 @@ class ErrorLogService {
         onUnhandled: (_id, rejection) => {
           handleRejection(rejection);
         },
-        onHandled: () => { },
+        onHandled: () => {},
       });
       return;
     }
 
     try {
       // RN JSC / polyfilled Promise. Hermes native Promise ignores this.
-      const tracking = require('promise/setimmediate/rejection-tracking') as RejectionTracking;
+      const tracking =
+        require('promise/setimmediate/rejection-tracking') as RejectionTracking;
       tracking.enable({
         allRejections: true,
         onUnhandled: (_id, rejection) => {
           handleRejection(rejection);
         },
-        onHandled: () => { },
+        onHandled: () => {},
       });
       return;
     } catch {

@@ -5,12 +5,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import {
-  View,
-  Text,
-  TouchableOpacity,
-  StyleSheet,
-} from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Swipeable, {
   type SwipeableMethods,
@@ -402,12 +397,7 @@ const SwipeableChapterItem: React.FC<SwipeableChapterItemProps> = ({
           key="downloading"
           style={[s.statusChip, { backgroundColor: colors.primary + '18' }]}
         >
-          <Text
-            style={[
-              s.downloadPercent,
-              { color: colors.primary },
-            ]}
-          >
+          <Text style={[s.downloadPercent, { color: colors.primary }]}>
             {pct}%
           </Text>
         </View>

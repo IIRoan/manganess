@@ -5,12 +5,7 @@ import type { Chapter } from '@/types';
 import { sortChaptersByNumber } from '@/utils/chapterOrdering';
 
 type BatchStatus =
-  | 'idle'
-  | 'preparing'
-  | 'downloading'
-  | 'completed'
-  | 'error'
-  | 'cancelled';
+  'idle' | 'preparing' | 'downloading' | 'completed' | 'error' | 'cancelled';
 
 export interface BatchChapter {
   number: string;

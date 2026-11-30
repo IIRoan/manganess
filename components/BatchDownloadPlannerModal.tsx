@@ -442,9 +442,7 @@ const BatchDownloadPlannerModal: React.FC<BatchDownloadPlannerModalProps> = ({
                           setRangeStart(sanitizeNumberInput(val))
                         }
                         keyboardType="numeric"
-                        placeholder={
-                          minChapter ? String(minChapter) : 'Start'
-                        }
+                        placeholder={minChapter ? String(minChapter) : 'Start'}
                         placeholderTextColor={colors.tabIconDefault}
                         style={styles.input}
                         autoFocus

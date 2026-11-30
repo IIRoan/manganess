@@ -1,10 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import WebView from 'react-native-webview';
 import { Ionicons } from '@expo/vector-icons';
@@ -32,27 +33,30 @@ const MangaFireVrfHost: React.FC = () => {
   const [challengeVisible, setChallengeVisible] = useState(false);
   const readinessScript = useMemo(() => buildVrfScript(), []);
 
-  const reloadWebView = useCallback((options?: { force?: boolean }) => {
-    const now = Date.now();
-    if (options?.force) {
-      reloadAtRef.current = [];
-    }
-    const recent = reloadAtRef.current.filter(
-      (ts) => now - ts < HOST_RELOAD_WINDOW_MS
-    );
-    if (recent.length >= MAX_HOST_RELOADS) {
+  const reloadWebView = useCallback(
+    (options?: { force?: boolean }) => {
+      const now = Date.now();
+      if (options?.force) {
+        reloadAtRef.current = [];
+      }
+      const recent = reloadAtRef.current.filter(
+        (ts) => now - ts < HOST_RELOAD_WINDOW_MS
+      );
+      if (recent.length >= MAX_HOST_RELOADS) {
+        reloadAtRef.current = recent;
+        log.warn('Service', 'MangaFire VRF host reload limit reached');
+        return;
+      }
+      recent.push(now);
       reloadAtRef.current = recent;
-      log.warn('Service', 'MangaFire VRF host reload limit reached');
-      return;
-    }
-    recent.push(now);
-    reloadAtRef.current = recent;
-    log.warn('Service', 'Reloading MangaFire VRF host WebView', {
-      attempt: recent.length,
-      force: !!options?.force,
-    });
-    webViewRef.current?.reload();
-  }, [log]);
+      log.warn('Service', 'Reloading MangaFire VRF host WebView', {
+        attempt: recent.length,
+        force: !!options?.force,
+      });
+      webViewRef.current?.reload();
+    },
+    [log]
+  );
 
   useEffect(() => {
     const inject = (script: string) => {

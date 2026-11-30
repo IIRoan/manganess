@@ -1,4 +1,7 @@
-import { ImageExtractorService, imageExtractorService } from '../imageExtractor';
+import {
+  ImageExtractorService,
+  imageExtractorService,
+} from '../imageExtractor';
 import { ImageDownloadStatus } from '@/types/download';
 
 // Mock dependencies
@@ -35,9 +38,10 @@ import { isDebugEnabled } from '@/constants/env';
 const mockFetchFromUrl = fetchChapterImagesFromUrl as jest.MockedFunction<
   typeof fetchChapterImagesFromUrl
 >;
-const mockFetchFromIntercepted = fetchChapterImagesFromInterceptedRequest as jest.MockedFunction<
-  typeof fetchChapterImagesFromInterceptedRequest
->;
+const mockFetchFromIntercepted =
+  fetchChapterImagesFromInterceptedRequest as jest.MockedFunction<
+    typeof fetchChapterImagesFromInterceptedRequest
+  >;
 
 describe('ImageExtractorService', () => {
   let service: ImageExtractorService;
@@ -289,24 +293,44 @@ describe('ImageExtractorService', () => {
     it('excludes common non-chapter image patterns', () => {
       expect(isLikelyChapterImage('https://example.com/logo.png')).toBe(false);
       expect(isLikelyChapterImage('https://example.com/icon.jpg')).toBe(false);
-      expect(isLikelyChapterImage('https://example.com/avatar.png')).toBe(false);
-      expect(isLikelyChapterImage('https://example.com/banner.jpg')).toBe(false);
+      expect(isLikelyChapterImage('https://example.com/avatar.png')).toBe(
+        false
+      );
+      expect(isLikelyChapterImage('https://example.com/banner.jpg')).toBe(
+        false
+      );
       expect(isLikelyChapterImage('https://example.com/cover.jpg')).toBe(false);
       expect(isLikelyChapterImage('https://example.com/thumb.png')).toBe(false);
-      expect(isLikelyChapterImage('https://example.com/favicon.ico')).toBe(false);
-      expect(isLikelyChapterImage('https://example.com/ads/image.jpg')).toBe(false);
+      expect(isLikelyChapterImage('https://example.com/favicon.ico')).toBe(
+        false
+      );
+      expect(isLikelyChapterImage('https://example.com/ads/image.jpg')).toBe(
+        false
+      );
     });
 
     it('includes common chapter image patterns', () => {
-      expect(isLikelyChapterImage('https://example.com/chapter/1.jpg')).toBe(true);
-      expect(isLikelyChapterImage('https://example.com/page/001.png')).toBe(true);
-      expect(isLikelyChapterImage('https://example.com/manga/img.jpg')).toBe(true);
-      expect(isLikelyChapterImage('https://example.com/manhwa/001.webp')).toBe(true);
-      expect(isLikelyChapterImage('https://example.com/manhua/page.jpg')).toBe(true);
+      expect(isLikelyChapterImage('https://example.com/chapter/1.jpg')).toBe(
+        true
+      );
+      expect(isLikelyChapterImage('https://example.com/page/001.png')).toBe(
+        true
+      );
+      expect(isLikelyChapterImage('https://example.com/manga/img.jpg')).toBe(
+        true
+      );
+      expect(isLikelyChapterImage('https://example.com/manhwa/001.webp')).toBe(
+        true
+      );
+      expect(isLikelyChapterImage('https://example.com/manhua/page.jpg')).toBe(
+        true
+      );
     });
 
     it('accepts URLs with common image extensions', () => {
-      expect(isLikelyChapterImage('https://example.com/image123.jpg')).toBe(true);
+      expect(isLikelyChapterImage('https://example.com/image123.jpg')).toBe(
+        true
+      );
       expect(isLikelyChapterImage('https://example.com/image.jpeg')).toBe(true);
       expect(isLikelyChapterImage('https://example.com/image.png')).toBe(true);
       expect(isLikelyChapterImage('https://example.com/image.webp')).toBe(true);
@@ -338,7 +362,9 @@ describe('ImageExtractorService', () => {
       expect(service.processWebViewMessage(null)).toEqual([]);
       expect(service.processWebViewMessage(undefined)).toEqual([]);
       expect(service.processWebViewMessage({})).toEqual([]);
-      expect(service.processWebViewMessage({ images: 'not-array' })).toEqual([]);
+      expect(service.processWebViewMessage({ images: 'not-array' })).toEqual(
+        []
+      );
     });
 
     it('filters out invalid images', () => {
@@ -346,7 +372,10 @@ describe('ImageExtractorService', () => {
         images: [
           { pageNumber: 1, originalUrl: 'https://example.com/page1.jpg' },
           { pageNumber: null, originalUrl: 'https://example.com/page2.jpg' },
-          { pageNumber: 'invalid', originalUrl: 'https://example.com/page3.jpg' },
+          {
+            pageNumber: 'invalid',
+            originalUrl: 'https://example.com/page3.jpg',
+          },
           { pageNumber: 2, originalUrl: 'https://example.com/page4.jpg' },
         ],
       };
@@ -376,7 +405,8 @@ describe('ImageExtractorService', () => {
 
   describe('extractImagesFromPageElement', () => {
     it('extracts image from page element HTML', () => {
-      const pageHtml = '<img src="https://example.com/page.jpg" data-number="5" />';
+      const pageHtml =
+        '<img src="https://example.com/page.jpg" data-number="5" />';
 
       const result = service.extractImagesFromPageElement(pageHtml);
 
@@ -521,9 +551,9 @@ describe('ImageExtractorService', () => {
       `;
 
       // Should return empty array and try alternative parsing
-      await expect(
-        service.extractImagesFromHtml(html)
-      ).rejects.toThrow('No images found in HTML content');
+      await expect(service.extractImagesFromHtml(html)).rejects.toThrow(
+        'No images found in HTML content'
+      );
     });
 
     it('extracts images from pages container with multiple pages', async () => {
@@ -732,9 +762,9 @@ describe('ImageExtractorService', () => {
       const validateUrl = (url: string) =>
         (service as any).validateImageUrl(url);
 
-      expect(validateUrl('https://example.com/image.jpg?param=1&amp;other=2')).toBe(
-        'https://example.com/image.jpg?param=1&other=2'
-      );
+      expect(
+        validateUrl('https://example.com/image.jpg?param=1&amp;other=2')
+      ).toBe('https://example.com/image.jpg?param=1&other=2');
     });
 
     it('returns valid URLs unchanged', () => {
@@ -951,31 +981,46 @@ describe('ImageExtractorService', () => {
       (service as any).isLikelyChapterImage(url);
 
     it('excludes more non-chapter patterns', () => {
-      expect(isLikelyChapterImage('https://example.com/button.png')).toBe(false);
-      expect(isLikelyChapterImage('https://example.com/sprite.png')).toBe(false);
-      expect(isLikelyChapterImage('https://example.com/loading.gif')).toBe(false);
-      expect(isLikelyChapterImage('https://example.com/background.jpg')).toBe(false);
+      expect(isLikelyChapterImage('https://example.com/button.png')).toBe(
+        false
+      );
+      expect(isLikelyChapterImage('https://example.com/sprite.png')).toBe(
+        false
+      );
+      expect(isLikelyChapterImage('https://example.com/loading.gif')).toBe(
+        false
+      );
+      expect(isLikelyChapterImage('https://example.com/background.jpg')).toBe(
+        false
+      );
     });
 
     it('includes common CDN patterns', () => {
-      expect(isLikelyChapterImage('https://cdn.example.com/read/001.jpg')).toBe(true);
-      expect(isLikelyChapterImage('https://img.example.com/scan/page.png')).toBe(true);
+      expect(isLikelyChapterImage('https://cdn.example.com/read/001.jpg')).toBe(
+        true
+      );
+      expect(
+        isLikelyChapterImage('https://img.example.com/scan/page.png')
+      ).toBe(true);
     });
 
     it('handles URLs with query parameters', () => {
-      expect(isLikelyChapterImage('https://example.com/page.jpg?token=abc')).toBe(true);
-      expect(isLikelyChapterImage('https://example.com/logo.png?v=1')).toBe(false);
+      expect(
+        isLikelyChapterImage('https://example.com/page.jpg?token=abc')
+      ).toBe(true);
+      expect(isLikelyChapterImage('https://example.com/logo.png?v=1')).toBe(
+        false
+      );
     });
   });
 
   describe('validateImageUrl additional cases', () => {
-    const validateUrl = (url: string) =>
-      (service as any).validateImageUrl(url);
+    const validateUrl = (url: string) => (service as any).validateImageUrl(url);
 
     it('handles multiple HTML entities', () => {
-      expect(validateUrl('https://example.com/img.jpg?a=1&amp;b=2&amp;c=3')).toBe(
-        'https://example.com/img.jpg?a=1&b=2&c=3'
-      );
+      expect(
+        validateUrl('https://example.com/img.jpg?a=1&amp;b=2&amp;c=3')
+      ).toBe('https://example.com/img.jpg?a=1&b=2&c=3');
     });
 
     it('handles data URLs', () => {
@@ -984,7 +1029,9 @@ describe('ImageExtractorService', () => {
     });
 
     it('handles protocol-relative URLs', () => {
-      expect(validateUrl('//example.com/image.jpg')).toBe('//example.com/image.jpg');
+      expect(validateUrl('//example.com/image.jpg')).toBe(
+        '//example.com/image.jpg'
+      );
     });
   });
 });

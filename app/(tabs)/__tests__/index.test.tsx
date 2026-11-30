@@ -276,7 +276,9 @@ describe('HomeScreen', () => {
   });
 
   it('shows error state on fetch failure', async () => {
-    mockFetchHomeMangaData.mockRejectedValue(new Error('Failed to parse homepage'));
+    mockFetchHomeMangaData.mockRejectedValue(
+      new Error('Failed to parse homepage')
+    );
     mockGetCachedHomeData.mockReturnValue(null);
 
     const { queryByText } = renderScreen();
@@ -334,9 +336,7 @@ describe('HomeScreen', () => {
 
     await waitFor(
       () => {
-        expect(
-          queryByText(/MangaFire is currently unreachable/)
-        ).toBeTruthy();
+        expect(queryByText(/MangaFire is currently unreachable/)).toBeTruthy();
       },
       { timeout: 3000 }
     );

@@ -1362,7 +1362,10 @@ class DownloadManagerService implements DownloadManager {
             downloadId,
             integrityScore: validationResult.integrityScore,
           });
-        } else if (persistedCount > 0 && validationResult.integrityScore >= 30) {
+        } else if (
+          persistedCount > 0 &&
+          validationResult.integrityScore >= 30
+        ) {
           this.log.warn(
             'Service',
             'Validation soft-failed but chapter files exist, continuing',
@@ -1616,7 +1619,8 @@ class DownloadManagerService implements DownloadManager {
         // Milestone logs (~25% steps) — not per page / per batch.
         const milestone =
           progress.progress === 100 ||
-          Math.floor(progress.progress / 25) > Math.floor(lastLoggedPercent / 25);
+          Math.floor(progress.progress / 25) >
+            Math.floor(lastLoggedPercent / 25);
         if (milestone && progress.progress !== lastLoggedPercent) {
           lastLoggedPercent = progress.progress;
           this.log.info(
@@ -1646,7 +1650,9 @@ class DownloadManagerService implements DownloadManager {
     // Retry any failed pages once before accepting the chapter.
     const failedIndexes: number[] = [];
     for (let idx = 0; idx < downloadedImages.length; idx++) {
-      if (downloadedImages[idx]?.downloadStatus === ImageDownloadStatus.FAILED) {
+      if (
+        downloadedImages[idx]?.downloadStatus === ImageDownloadStatus.FAILED
+      ) {
         failedIndexes.push(idx);
       }
     }

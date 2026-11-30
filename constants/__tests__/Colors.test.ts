@@ -186,7 +186,7 @@ describe('Colors', () => {
       const settings = {
         theme: 'system',
         accentColor: '#00FF00',
-        enableDebugTab: false
+        enableDebugTab: false,
       };
       await AsyncStorage.setItem('app_settings', JSON.stringify(settings));
 

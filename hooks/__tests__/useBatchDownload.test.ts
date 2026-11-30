@@ -200,7 +200,9 @@ describe('useBatchDownload', () => {
   });
 
   it('updates state when subscriber callback is called', () => {
-    renderHook(() => useBatchDownload(mockMangaId, mockMangaTitle, mockChapters));
+    renderHook(() =>
+      useBatchDownload(mockMangaId, mockMangaTitle, mockChapters)
+    );
 
     const newState: BatchDownloadState = {
       status: 'downloading',
@@ -231,8 +233,7 @@ describe('useBatchDownload', () => {
       ReturnType<typeof useBatchDownload>,
       { mangaId: string }
     >(
-      ({ mangaId }) =>
-        useBatchDownload(mangaId, mockMangaTitle, mockChapters),
+      ({ mangaId }) => useBatchDownload(mangaId, mockMangaTitle, mockChapters),
       { initialProps: { mangaId: 'manga-1' } }
     );
 
@@ -254,17 +255,19 @@ describe('useBatchDownload', () => {
       ReturnType<typeof useBatchDownload>,
       { chapters: Chapter[] }
     >(
-      ({ chapters }) =>
-        useBatchDownload(mockMangaId, mockMangaTitle, chapters),
+      ({ chapters }) => useBatchDownload(mockMangaId, mockMangaTitle, chapters),
       { initialProps: { chapters: mockChapters } }
     );
 
-    const newChapters = [...mockChapters, {
-      number: '4',
-      title: 'Chapter 4',
-      url: '/ch/4',
-      date: '2024-01-04',
-    }];
+    const newChapters = [
+      ...mockChapters,
+      {
+        number: '4',
+        title: 'Chapter 4',
+        url: '/ch/4',
+        date: '2024-01-04',
+      },
+    ];
 
     rerender({ chapters: newChapters });
 

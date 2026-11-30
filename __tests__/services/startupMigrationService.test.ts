@@ -28,7 +28,9 @@ jest.mock('@/services/mangaIdMigrationService', () => ({
     return match?.[1]?.toLowerCase() ?? null;
   }),
   hasAttemptedLegacyMigration: jest.fn(),
-  isLikelyLegacyMangaId: jest.fn((id: string) => id.includes('-') || id.includes('_')),
+  isLikelyLegacyMangaId: jest.fn(
+    (id: string) => id.includes('-') || id.includes('_')
+  ),
   markLegacyMigrationAttempted: jest.fn(),
   portLegacyMangaToNewId: jest.fn(),
   resolveStoredMangaId: jest.fn(),
@@ -111,7 +113,10 @@ describe('startupMigrationService', () => {
 
     it('detects legacy manga IDs in the new storage format', async () => {
       await AsyncStorage.multiSet([
-        ['bookmarkKeys', JSON.stringify(['bookmark_special-civil-servantt.zxpn2'])],
+        [
+          'bookmarkKeys',
+          JSON.stringify(['bookmark_special-civil-servantt.zxpn2']),
+        ],
         [
           'manga_special-civil-servantt.zxpn2',
           JSON.stringify({
@@ -387,7 +392,9 @@ describe('startupMigrationService', () => {
 
       const result = await runStartupMigration();
 
-      expect(markLegacyMigrationAttempted).toHaveBeenCalledWith('missing-manga');
+      expect(markLegacyMigrationAttempted).toHaveBeenCalledWith(
+        'missing-manga'
+      );
       expect(result.idsKeptLocal).toBe(1);
       expect(result.outcome).toBe('not_needed');
     });

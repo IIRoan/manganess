@@ -781,7 +781,10 @@ class ChapterStorage implements ChapterStorageService {
     await this.initialize();
 
     try {
-      const chapterDir = this.getWritableChapterDirectory(mangaId, chapterNumber);
+      const chapterDir = this.getWritableChapterDirectory(
+        mangaId,
+        chapterNumber
+      );
       await this.ensureDirectoryExists(chapterDir);
 
       let totalSize = 0;
@@ -1203,8 +1206,7 @@ class ChapterStorage implements ChapterStorageService {
       const hasPages = chapterDir
         .list()
         .some(
-          (item) =>
-            item.name.startsWith('page_') && item.name.endsWith('.jpg')
+          (item) => item.name.startsWith('page_') && item.name.endsWith('.jpg')
         );
       return hasPages;
     } catch {

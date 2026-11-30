@@ -464,9 +464,7 @@ export default function ReaderSettingsSheet({
                         style={[
                           styles.segmentText,
                           {
-                            color: isActive
-                              ? '#FFFFFF'
-                              : colors.tabIconDefault,
+                            color: isActive ? '#FFFFFF' : colors.tabIconDefault,
                           },
                         ]}
                       >
@@ -500,9 +498,7 @@ export default function ReaderSettingsSheet({
                         style={[
                           styles.segmentText,
                           {
-                            color: isActive
-                              ? '#FFFFFF'
-                              : colors.tabIconDefault,
+                            color: isActive ? '#FFFFFF' : colors.tabIconDefault,
                           },
                         ]}
                       >
@@ -535,9 +531,7 @@ export default function ReaderSettingsSheet({
                         style={[
                           styles.segmentText,
                           {
-                            color: isActive
-                              ? '#FFFFFF'
-                              : colors.tabIconDefault,
+                            color: isActive ? '#FFFFFF' : colors.tabIconDefault,
                           },
                         ]}
                       >

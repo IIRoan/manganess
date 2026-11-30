@@ -13,7 +13,12 @@ const ITEM_HEIGHT = 65;
 export const ChapterItemPlaceholder: React.FC<{
   colors: typeof Colors.light;
 }> = React.memo(({ colors }) => (
-  <View style={[s.item, { borderBottomColor: colors.border + '30', backgroundColor: colors.card }]}>
+  <View
+    style={[
+      s.item,
+      { borderBottomColor: colors.border + '30', backgroundColor: colors.card },
+    ]}
+  >
     <View style={[s.numberBlock, { backgroundColor: colors.border + '40' }]} />
     <View style={s.textBlock}>
       <View style={[s.titleLine, { backgroundColor: colors.border + '40' }]} />

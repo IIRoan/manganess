@@ -70,8 +70,7 @@ export function useStartupMigration() {
           return;
         }
 
-        const didMigrate =
-          result.storageMigrated > 0 || result.idsRemapped > 0;
+        const didMigrate = result.storageMigrated > 0 || result.idsRemapped > 0;
 
         if (result.outcome === 'completed' && didMigrate) {
           try {

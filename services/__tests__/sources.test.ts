@@ -62,7 +62,9 @@ describe('manga sources', () => {
   });
 
   it('parses the embedded Next.js reader data', () => {
-    expect(parseAzukiReaderHtml(readerHtml(pageProps)).chapters).toHaveLength(3);
+    expect(parseAzukiReaderHtml(readerHtml(pageProps)).chapters).toHaveLength(
+      3
+    );
     expect(() => parseAzukiReaderHtml('<html></html>')).toThrow();
   });
 

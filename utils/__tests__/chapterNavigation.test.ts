@@ -145,19 +145,19 @@ describe('chapterNavigation', () => {
         resolveHasPreviousChapter({
           currentChapterIndex: 2,
           chapterNumber: '0.1',
-          chapters: [chapter('1'), chapter('0.5'), chapter('0.1'), chapter('0')],
+          chapters: [
+            chapter('1'),
+            chapter('0.5'),
+            chapter('0.1'),
+            chapter('0'),
+          ],
         })
       ).toBe(true);
     });
   });
 
   describe('resolveAdjacentChapterNumber', () => {
-    const extras = [
-      chapter('1'),
-      chapter('0.5'),
-      chapter('0.1'),
-      chapter('0'),
-    ];
+    const extras = [chapter('1'), chapter('0.5'), chapter('0.1'), chapter('0')];
 
     it('goes 3.5 → 4 → 4.5 instead of adding 1 to the decimal', () => {
       const chapters = [

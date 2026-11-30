@@ -88,11 +88,7 @@ describe('chapterOrdering', () => {
 
   describe('sortChaptersByNumber', () => {
     it('sorts chapters in ascending order', () => {
-      const chapters = [
-        { number: '3' },
-        { number: '1' },
-        { number: '2' },
-      ];
+      const chapters = [{ number: '3' }, { number: '1' }, { number: '2' }];
 
       const sorted = sortChaptersByNumber(chapters);
 
@@ -100,11 +96,7 @@ describe('chapterOrdering', () => {
     });
 
     it('sorts 1.10 after 1.1', () => {
-      const chapters = [
-        { number: '1.10' },
-        { number: '1.1' },
-        { number: '1' },
-      ];
+      const chapters = [{ number: '1.10' }, { number: '1.1' }, { number: '1' }];
 
       const sorted = sortChaptersByNumber(chapters);
 
