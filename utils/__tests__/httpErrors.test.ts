@@ -12,6 +12,15 @@ import {
 } from '../httpErrors';
 
 describe('httpErrors', () => {
+  it('does not multiply the adapter recovery budget with generic retries', async () => {
+    const error = Object.assign(new Error('Unknown MangaFire protocol'), {
+      code: 'MANGAFIRE_ADAPTER_INCOMPATIBLE',
+    });
+    const operation = jest.fn().mockRejectedValue(error);
+    await expect(withApiRetry(operation)).rejects.toBe(error);
+    expect(operation).toHaveBeenCalledTimes(1);
+    expect(isProviderDownError(error)).toBe(false);
+  });
   describe('summarizeApiError', () => {
     it('includes status and JSON body from axios-style errors', () => {
       expect(
@@ -163,20 +172,35 @@ describe('httpErrors', () => {
   describe('isProviderDownError', () => {
     it('flags timeouts, network failures and 5xx', () => {
       expect(
-        isProviderDownError({ code: 'ECONNABORTED', message: 'timeout of 20000ms exceeded' })
+        isProviderDownError({
+          code: 'ECONNABORTED',
+          message: 'timeout of 20000ms exceeded',
+        })
       ).toBe(true);
       expect(isProviderDownError(new Error('Network Error'))).toBe(true);
       expect(
-        isProviderDownError(new Error('Timed out waiting for MangaFire API response'))
+        isProviderDownError(
+          new Error('Timed out waiting for MangaFire API response')
+        )
       ).toBe(true);
-      expect(isProviderDownError({ message: 'x', response: { status: 522 } })).toBe(true);
-      expect(isProviderDownError({ message: 'x', response: { status: 503 } })).toBe(true);
+      expect(
+        isProviderDownError({ message: 'x', response: { status: 522 } })
+      ).toBe(true);
+      expect(
+        isProviderDownError({ message: 'x', response: { status: 503 } })
+      ).toBe(true);
     });
 
     it('ignores 4xx, Cloudflare challenge and unrelated errors', () => {
-      expect(isProviderDownError({ message: 'x', response: { status: 403 } })).toBe(false);
-      expect(isProviderDownError({ message: 'x', response: { status: 429 } })).toBe(false);
-      expect(isProviderDownError(new Error('Cloudflare verification required'))).toBe(false);
+      expect(
+        isProviderDownError({ message: 'x', response: { status: 403 } })
+      ).toBe(false);
+      expect(
+        isProviderDownError({ message: 'x', response: { status: 429 } })
+      ).toBe(false);
+      expect(
+        isProviderDownError(new Error('Cloudflare verification required'))
+      ).toBe(false);
       expect(isProviderDownError(new Error('Failed to parse'))).toBe(false);
       expect(isProviderDownError(undefined)).toBe(false);
     });
