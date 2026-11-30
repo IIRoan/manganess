@@ -520,10 +520,6 @@ class DownloadQueueService implements DownloadQueue {
   async cancelDownload(downloadId: string): Promise<void> {
     const downloadManagerService = this.getDownloadManagerService();
     await downloadManagerService.cancelDownload(downloadId);
-    // Also remove from items if present
-    this.state.items = this.state.items.filter((i) => i.id !== downloadId);
-    this.scheduleSave();
-    this.notifyListeners();
   }
 
   async getQueueStatus(): Promise<QueueStatus> {

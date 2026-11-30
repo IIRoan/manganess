@@ -25,8 +25,8 @@ class AndroidUi:
         self.output = output
         self.warnings = set()
         self.device = u2.connect(serial) if serial else u2.connect()
-        # Reader/loading animations can keep the screen active indefinitely.
-        self.device.jsonrpc.setConfigurator({"waitForIdleTimeout": 0, "waitForSelectorTimeout": 0})
+        # Allow scrolls to settle, but bound waits for continuous reader/loading animations.
+        self.device.jsonrpc.setConfigurator({"waitForIdleTimeout": 1000, "waitForSelectorTimeout": 0})
         size = self.adb("shell", "wm", "size")
         self.width, self.height = map(int, re.findall(r"(\d+)x(\d+)", size)[-1])
 
@@ -105,14 +105,21 @@ class AndroidUi:
         raise AssertionError("Native control not visible: " + label)
 
     def tap(self, label, **options):
-        node = self.locate(label, **options)
-        x1, y1, x2, y2 = self.bounds(node)
-        self.adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
-        time.sleep(.4)
+        for _ in range(3 if options.get("bottom") else 1):
+            node = self.locate(label, **options)
+            x1, y1, x2, y2 = self.bounds(node)
+            self.adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+            time.sleep(.4)
+            if not options.get("bottom"):
+                return
+            self.snapshot()
+            if self.device(text=label, selected=True).wait(timeout=2):
+                return
+        raise AssertionError(label + " tab did not open")
 
     def selected(self, label, **options):
-        node = self.locate(label, **options)
-        assert node.get("selected") == "true", label + " lost its saved selection"
+        self.locate(label, **options)
+        assert self.device(description=label, selected=True).wait(timeout=10), label + " lost its saved selection"
 
     def screenshot(self, name):
         data = subprocess.check_output(self.command + ["exec-out", "screencap", "-p"], timeout=30)
@@ -125,14 +132,6 @@ class AndroidUi:
             nodes = self.snapshot()
             if self.find("Settings", nodes, bottom=True) is not None:
                 return
-            if any(node.get("text") == "Get Started" for node in nodes):
-                self.tap("Get Started")
-            elif any(node.get("text") == "SDK version: 57.0.0" for node in nodes):
-                label = "Continue" if any(node.get("text") == "Continue" for node in nodes) else "Close"
-                target = next((node for node in nodes if label in (node.get("text"), node.get("content-desc"))), None)
-                if target is not None:
-                    x1, y1, x2, y2 = self.bounds(target)
-                    self.adb("shell", "input", "tap", str((x1+x2)//2), str((y1+y2)//2))
             time.sleep(1)
         raise AssertionError("Android app did not reach its tab navigation")
 
@@ -153,7 +152,7 @@ def main():
 
     try:
         ui.adb("reverse", "tcp:8081", "tcp:8081")
-        ui.adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", args.url, "host.exp.exponent")
+        ui.adb("shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", args.url, "host.exp.exponent")
         ui.wait_for_app()
         ui.tap("Settings", bottom=True)
         ui.tap("Grid", direction="up")
@@ -177,7 +176,7 @@ def main():
         passed("manhwa profile is independent and survives theme change")
 
         ui.adb("shell", "am", "force-stop", "host.exp.exponent")
-        ui.adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", args.url, "host.exp.exponent")
+        ui.adb("shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", args.url, "host.exp.exponent")
         ui.wait_for_app()
         ui.tap("Settings", bottom=True)
         ui.locate("Show manga as a compact cover grid.", direction="up")

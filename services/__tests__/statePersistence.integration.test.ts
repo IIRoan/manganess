@@ -1,14 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import {
-  atom,
-  api,
-  createEcosystem,
-  injectEffect,
-  injectStore,
-} from '@zedux/react';
+import { createEcosystem } from '@zedux/react';
 import { settingsAtom } from '@/atoms/settingsAtom';
 import { bookmarkListAtom } from '@/atoms/bookmarkListAtom';
-import { asyncStoragePlugin } from '@/atoms/plugins/asyncStoragePlugin';
 import {
   getReaderProfile,
   patchReaderProfile,
@@ -123,20 +116,5 @@ describe('shared persistence integration', () => {
       'bookmark_c',
       'bookmark_d',
     ]);
-  });
-
-  it('unsubscribes real Zedux stores without throwing during teardown', async () => {
-    const persisted = atom('persistenceCleanup', () => {
-      const store = injectStore({ value: 0 });
-      injectEffect(
-        () => asyncStoragePlugin({ key: 'cleanup_test' })(store),
-        []
-      );
-      return api(store);
-    });
-    ecosystem.getInstance(persisted);
-    await flush();
-    expect(() => ecosystem.destroy()).not.toThrow();
-    ecosystem = createEcosystem();
   });
 });

@@ -369,40 +369,13 @@ const homeData = useCachedHomeData();
 
 ## Creating New Atoms
 
-### Basic atom with persistence
+### Persisted atoms
 
-```typescript
-// atoms/myAtom.ts
-import { atom, injectStore, injectEffect, api } from '@zedux/react';
-import { asyncStoragePlugin } from '@/atoms/plugins/asyncStoragePlugin';
-import { logger } from '@/utils/logger';
-
-interface MyAtomState {
-  value: string;
-  count: number;
-}
-
-const DEFAULT_STATE: MyAtomState = { value: '', count: 0 };
-
-export const myAtom = atom('myAtom', () => {
-  const store = injectStore<MyAtomState>(DEFAULT_STATE);
-
-  // Persist to AsyncStorage with 300ms debounce
-  injectEffect(() => {
-    const plugin = asyncStoragePlugin({
-      key: 'my_atom_key',
-      debounceMs: 300,
-    });
-    return plugin(store as any);
-  }, []);
-
-  const setValue = (value: string) => {
-    store.setState((prev) => ({ ...prev, value }));
-  };
-
-  return api(store).setExports({ setValue });
-});
-```
+Keep shared storage writes in a service and subscribe to its updates from the atom.
+See [settingsAtom](../atoms/settingsAtom.ts) and
+[settingsStorage](../services/settingsStorage.ts) for serialized writes, loading,
+and subscription cleanup. Merge updates against the latest stored record so
+concurrent writers preserve each other's fields.
 
 ### Reactive atom (subscribes to external events)
 
