@@ -41,7 +41,11 @@ function chapterNumberKey(number: string | number | null | undefined): string {
 }
 
 function isOfficialType(type: string | null | undefined): boolean {
-  return String(type ?? '').trim().toLowerCase() === 'official';
+  return (
+    String(type ?? '')
+      .trim()
+      .toLowerCase() === 'official'
+  );
 }
 
 /**

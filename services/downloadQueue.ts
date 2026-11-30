@@ -52,8 +52,7 @@ class DownloadQueueService implements DownloadQueue {
     (request: ActiveWebViewRequest | null) => void
   > = new Set();
   private currentDownloadResolver:
-    | ((data: { chapterId: string; vrfToken: string }) => void)
-    | null = null;
+    ((data: { chapterId: string; vrfToken: string }) => void) | null = null;
   private currentDownloadRejecter: ((error: Error) => void) | null = null;
 
   // Event listeners for queue updates

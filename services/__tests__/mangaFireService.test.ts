@@ -435,7 +435,7 @@ describe('mangaFireService', () => {
     });
 
     it('emits title metadata through onPartial before chapter pages resolve', async () => {
-      let resolveChapters: (value: unknown) => void = () => { };
+      let resolveChapters: (value: unknown) => void = () => {};
       const chaptersDeferred = new Promise((resolve) => {
         resolveChapters = resolve;
       });
@@ -1697,7 +1697,7 @@ describe('mangaFireService', () => {
       // Not a provider-down error (those fail fast, see next test).
       mockedAxios.get.mockRejectedValue(new Error('Unexpected API response'));
 
-      const promise = searchManga('test').catch(() => { });
+      const promise = searchManga('test').catch(() => {});
       await jest.runAllTimersAsync();
       await promise;
 

@@ -58,7 +58,11 @@ export function chapterListReachesSeriesStart(
 }
 
 function isOfficialSource(type: string | null | undefined): boolean {
-  return String(type ?? '').trim().toLowerCase() === 'official';
+  return (
+    String(type ?? '')
+      .trim()
+      .toLowerCase() === 'official'
+  );
 }
 
 /** Append newly fetched pages while preserving newest-first order and deduping. */
@@ -188,10 +192,15 @@ export async function resolveOldestChapter(options: {
 }
 
 /** Prefer the API-reported total over the currently loaded (possibly partial) list. */
-export function getReportedChapterCount(details: {
-  chapters?: Array<unknown>;
-  totalChapters?: number;
-} | null | undefined): number {
+export function getReportedChapterCount(
+  details:
+    | {
+        chapters?: Array<unknown>;
+        totalChapters?: number;
+      }
+    | null
+    | undefined
+): number {
   if (!details) {
     return 0;
   }
@@ -224,11 +233,16 @@ function estimateNextChapterPage(cachedCount: number): number {
 }
 
 /** True when we already have a durable full chapter list and should not crawl every MangaFire page again (One Piece ~40 pages). A page-1 window like chapters 40–90 must never count as complete, even when totalChapters was wrongly stamped to the partial length or hasMore was sealed false. */
-export function isChapterListCacheComplete(details: {
-  chapters?: Chapter[];
-  totalChapters?: number;
-  chapterPagination?: CachedChapterPaginationMeta;
-} | null | undefined): boolean {
+export function isChapterListCacheComplete(
+  details:
+    | {
+        chapters?: Chapter[];
+        totalChapters?: number;
+        chapterPagination?: CachedChapterPaginationMeta;
+      }
+    | null
+    | undefined
+): boolean {
   if (!details) {
     return false;
   }
@@ -278,11 +292,11 @@ export function resolveCachedChapterPagination(details: {
         ? { lastPage: details.chapterPagination.lastPage }
         : typeof details.totalChapters === 'number' && details.totalChapters > 0
           ? {
-            lastPage: Math.max(
-              1,
-              Math.ceil(details.totalChapters / DEFAULT_CHAPTER_PAGE_SIZE)
-            ),
-          }
+              lastPage: Math.max(
+                1,
+                Math.ceil(details.totalChapters / DEFAULT_CHAPTER_PAGE_SIZE)
+              ),
+            }
           : {}),
     };
   }
@@ -293,7 +307,7 @@ export function resolveCachedChapterPagination(details: {
       hasMore: true,
       nextPage:
         typeof details.chapterPagination?.nextPage === 'number' &&
-          details.chapterPagination.nextPage > 1
+        details.chapterPagination.nextPage > 1
           ? details.chapterPagination.nextPage
           : estimateNextChapterPage(cachedCount),
       ...(typeof details.chapterPagination?.lastPage === 'number'

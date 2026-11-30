@@ -20,7 +20,10 @@ import { chapterStorageService } from '@/services/chapterStorageService';
 import { useMangaImageCache } from '@/services/CacheImages';
 import { logger } from '@/utils/logger';
 import { startMangaOpen } from '@/services/mangaOpenTrace';
-import { navigateToMangaDetails, prefetchMangaOpen } from '@/utils/mangaOpenNavigation';
+import {
+  navigateToMangaDetails,
+  prefetchMangaOpen,
+} from '@/utils/mangaOpenNavigation';
 
 interface OfflineBookmarksListProps {
   onMangaPress?: (mangaId: string) => void;

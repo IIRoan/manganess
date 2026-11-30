@@ -327,7 +327,9 @@ export class ImageExtractorService implements ImageExtractor {
 
           if (imgTag) {
             // Determine page number from data-number attribute or use sequential index
-            const pageNumber = dataNumber ? parseInt(dataNumber, 10) : pageIndex;
+            const pageNumber = dataNumber
+              ? parseInt(dataNumber, 10)
+              : pageIndex;
 
             // Determine if image is loaded or not
             const isLoaded = !!src && src.trim() !== '';

@@ -85,9 +85,8 @@ export default function DebugScreen() {
   const [expandedSection, setExpandedSection] = useState<string | null>(
     'errors'
   );
-  const [errorLogSummary, setErrorLogSummary] = useState<ErrorLogSummary | null>(
-    null
-  );
+  const [errorLogSummary, setErrorLogSummary] =
+    useState<ErrorLogSummary | null>(null);
   const [errorLogEntries, setErrorLogEntries] = useState<PersistedErrorEntry[]>(
     []
   );
@@ -878,9 +877,8 @@ export default function DebugScreen() {
           {expandedSection === 'errors' && (
             <View style={styles.errorLogContainer}>
               <Text style={styles.errorLogHint}>
-                Manga load and other failures are saved to a file on this
-                device so you can copy or share them after a user hits the
-                issue.
+                Manga load and other failures are saved to a file on this device
+                so you can copy or share them after a user hits the issue.
               </Text>
 
               <View style={styles.infoRow}>
@@ -905,10 +903,7 @@ export default function DebugScreen() {
                   then reopen this section.
                 </Text>
               ) : (
-                <ScrollView
-                  style={styles.errorLogList}
-                  nestedScrollEnabled
-                >
+                <ScrollView style={styles.errorLogList} nestedScrollEnabled>
                   {errorLogEntries.slice(0, 20).map((entry) => (
                     <TouchableOpacity
                       key={entry.id}
@@ -939,7 +934,10 @@ export default function DebugScreen() {
                         {entry.level.toUpperCase()}
                         {entry.scope ? ` · ${entry.scope}` : ''}
                       </Text>
-                      <Text style={styles.errorLogItemMessage} numberOfLines={3}>
+                      <Text
+                        style={styles.errorLogItemMessage}
+                        numberOfLines={3}
+                      >
                         {entry.message}
                       </Text>
                       <Text style={styles.errorLogItemMeta}>
@@ -1093,7 +1091,9 @@ export default function DebugScreen() {
                     </Text>
                   </View>
                   <View style={styles.environmentDetails}>
-                    <Text style={styles.environmentLabel}>Updates.isEnabled</Text>
+                    <Text style={styles.environmentLabel}>
+                      Updates.isEnabled
+                    </Text>
                     <Text style={styles.environmentValue}>
                       {String(Updates.isEnabled)}
                     </Text>

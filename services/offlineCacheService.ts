@@ -65,7 +65,7 @@ class OfflineCacheService {
   private detailsLoadGeneration = 0;
   private headerLoadGeneration = 0;
 
-  private constructor() { }
+  private constructor() {}
 
   static getInstance(): OfflineCacheService {
     if (!OfflineCacheService.instance) {
@@ -359,10 +359,12 @@ class OfflineCacheService {
       existing.totalChapters === next.totalChapters &&
       existing.isBookmarked === next.isBookmarked &&
       this.chapterListIdentity(existing.chapters) ===
-      this.chapterListIdentity(next.chapters) &&
+        this.chapterListIdentity(next.chapters) &&
       existing.chapterPagination?.hasMore === next.chapterPagination?.hasMore &&
-      existing.chapterPagination?.nextPage === next.chapterPagination?.nextPage &&
-      existing.chapterPagination?.lastPage === next.chapterPagination?.lastPage &&
+      existing.chapterPagination?.nextPage ===
+        next.chapterPagination?.nextPage &&
+      existing.chapterPagination?.lastPage ===
+        next.chapterPagination?.lastPage &&
       (existing.author?.join('\0') ?? '') === (next.author?.join('\0') ?? '') &&
       (existing.genres?.join('\0') ?? '') === (next.genres?.join('\0') ?? '')
     );

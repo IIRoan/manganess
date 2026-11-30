@@ -216,5 +216,3 @@ export const themeAtom = atom('theme', () => {
     updateSystemTheme,
   });
 });
-
-

@@ -217,7 +217,11 @@ describe('MangaSearchScreen', () => {
     });
 
     await waitFor(() => {
-      expect(getByText('Replacing "Removed Manga". Select the correct result to move its bookmark progress over.')).toBeTruthy();
+      expect(
+        getByText(
+          'Replacing "Removed Manga". Select the correct result to move its bookmark progress over.'
+        )
+      ).toBeTruthy();
     });
 
     expect(getByPlaceholderText('Search by title, author...').props.value).toBe(

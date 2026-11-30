@@ -46,7 +46,10 @@ export function saveReaderPosition(
       for (const stale of keys.slice(0, keys.length - MAX_POSITIONS)) {
         delete positions[stale];
       }
-      await AsyncStorage.setItem(READER_POSITIONS_KEY, JSON.stringify(positions));
+      await AsyncStorage.setItem(
+        READER_POSITIONS_KEY,
+        JSON.stringify(positions)
+      );
     } catch (error) {
       logger().warn('Storage', 'Failed to save reader position', { error });
     }

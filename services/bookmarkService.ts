@@ -670,14 +670,14 @@ export const getBookmarkPopupConfig = (
       : `Bookmark "${displayTitle}"`,
     options: bookmarkStatus
       ? [
-        ...baseOptions,
-        {
-          text: 'Unbookmark',
-          onPress: handleRemoveBookmark,
-          icon: 'close-circle-outline' as IconName,
-          isSelected: false,
-        },
-      ]
+          ...baseOptions,
+          {
+            text: 'Unbookmark',
+            onPress: handleRemoveBookmark,
+            icon: 'close-circle-outline' as IconName,
+            isSelected: false,
+          },
+        ]
       : baseOptions,
   };
 };
@@ -700,7 +700,7 @@ export const getChapterLongPressAlertConfig = (
       options: [
         {
           text: 'Cancel',
-          onPress: () => { },
+          onPress: () => {},
         },
         {
           text: 'Yes',

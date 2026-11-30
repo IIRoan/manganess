@@ -73,11 +73,7 @@ function CircularProgress({
       accessibilityRole="progressbar"
       accessibilityValue={{ min: 0, max: 100, now: Math.round(clamped) }}
     >
-      <Svg
-        width={size}
-        height={size}
-        style={StyleSheet.absoluteFill}
-      >
+      <Svg width={size} height={size} style={StyleSheet.absoluteFill}>
         <Circle
           cx={center}
           cy={center}

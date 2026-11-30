@@ -106,9 +106,7 @@ import {
   getChapterLoadErrorInfo,
   type ChapterLoadErrorInfo,
 } from '@/utils/chapterLoadError';
-import {
-  hydrateMangaFromLocal,
-} from '@/utils/mangaOptimisticLoad';
+import { hydrateMangaFromLocal } from '@/utils/mangaOptimisticLoad';
 
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 const RESUME_RING_SIZE = 18;
@@ -174,7 +172,10 @@ function computePageImageSize(
  * placeholder height and then resizes, shoving the visible content around.
  * ponytail: unbounded, a few bytes per page; add an LRU if sessions get huge.
  */
-const manhwaNaturalSizeCache = new Map<string, { width: number; height: number }>();
+const manhwaNaturalSizeCache = new Map<
+  string,
+  { width: number; height: number }
+>();
 
 /** Vertical strip sizing: width fit by default; height/both shrink tall panels. */
 function sizeManhwaPage(
@@ -305,10 +306,7 @@ const ManhwaImage = React.memo(
             },
           ]}
         >
-          <ActivityIndicator
-            size="small"
-            color={Colors[colorScheme].primary}
-          />
+          <ActivityIndicator size="small" color={Colors[colorScheme].primary} />
         </View>
       );
     }
@@ -470,9 +468,7 @@ export default function ReadChapterScreen() {
 
   const [isLoadingImages, setIsLoadingImages] = useState(true);
   useMarkInteractive(!isLoadingImages);
-  const [loadError, setLoadError] = useState<ChapterLoadErrorInfo | null>(
-    null
-  );
+  const [loadError, setLoadError] = useState<ChapterLoadErrorInfo | null>(null);
   const [mangaTitle, setMangaTitle] = useState<string | null>(null);
   const [mangaDetails, setMangaDetails] = useState<MangaDetailsType | null>(
     null
@@ -495,8 +491,7 @@ export default function ReadChapterScreen() {
   const [readingMode, setReadingMode] = useState<ReadingMode>('auto');
   const [readerBackground, setReaderBackground] =
     useState<ReaderBackground>('default');
-  const [readerImageFit, setReaderImageFit] =
-    useState<ReaderImageFit>('both');
+  const [readerImageFit, setReaderImageFit] = useState<ReaderImageFit>('both');
   const [progressBarPosition, setProgressBarPosition] =
     useState<ProgressBarPosition>('none');
   const [readerDimPercent, setReaderDimPercent] = useState(0);
@@ -647,10 +642,7 @@ export default function ReadChapterScreen() {
 
   const navigationChapters = useMemo(
     () =>
-      filterOutExtraChapters(
-        mangaDetails?.chapters ?? [],
-        hideExtraChapters
-      ),
+      filterOutExtraChapters(mangaDetails?.chapters ?? [], hideExtraChapters),
     [mangaDetails?.chapters, hideExtraChapters]
   );
 
@@ -1153,7 +1145,8 @@ export default function ReadChapterScreen() {
     if (normalizeContentTypeLabel(mangaDetailsRef.current?.type) === 'manga') {
       return Promise.resolve('manga' as const);
     }
-    if (!images || images.length === 0) return Promise.resolve('manga' as const);
+    if (!images || images.length === 0)
+      return Promise.resolve('manga' as const);
 
     const sampleSize = Math.min(3, images.length);
     let tallImageCount = 0;
@@ -1442,7 +1435,11 @@ export default function ReadChapterScreen() {
       });
     }
 
-    const prefetchForGate = (pageNumber: number, uri: string, attempt: number) => {
+    const prefetchForGate = (
+      pageNumber: number,
+      uri: string,
+      attempt: number
+    ) => {
       Image.prefetch(uri, {
         headers: MANGA_IMAGE_REQUEST_HEADERS,
       })
@@ -1457,12 +1454,18 @@ export default function ReadChapterScreen() {
             return;
           }
           if (attempt + 1 < maxPrefetchAttempts) {
-            retryTimeoutId = setTimeout(() => {
-              if (cancelled || generation !== gatePrefetchGenerationRef.current) {
-                return;
-              }
-              prefetchForGate(pageNumber, uri, attempt + 1);
-            }, 750 * (attempt + 1));
+            retryTimeoutId = setTimeout(
+              () => {
+                if (
+                  cancelled ||
+                  generation !== gatePrefetchGenerationRef.current
+                ) {
+                  return;
+                }
+                prefetchForGate(pageNumber, uri, attempt + 1);
+              },
+              750 * (attempt + 1)
+            );
             retryTimeoutIds.push(retryTimeoutId);
             return;
           }
@@ -1706,9 +1709,7 @@ export default function ReadChapterScreen() {
             });
             if (isActive()) {
               setContentType(
-                isVerticalOnlyContentType(details?.type)
-                  ? 'manhwa'
-                  : 'manga'
+                isVerticalOnlyContentType(details?.type) ? 'manhwa' : 'manga'
               );
             }
           }
@@ -1917,7 +1918,8 @@ export default function ReadChapterScreen() {
             {
               ...freshDetails,
               id: mangaId,
-              ...(freshDetails.totalChapters != null || cachedDetails?.totalChapters != null
+              ...(freshDetails.totalChapters != null ||
+              cachedDetails?.totalChapters != null
                 ? {
                     totalChapters: Math.max(
                       freshDetails.totalChapters ?? 0,
@@ -2112,9 +2114,7 @@ export default function ReadChapterScreen() {
     const adjacent = resolveAdjacentChapterNumber({
       direction,
       chapterNumber: current,
-      ...(navigationChapters.length
-        ? { chapters: navigationChapters }
-        : {}),
+      ...(navigationChapters.length ? { chapters: navigationChapters } : {}),
       currentChapterIndex,
     });
     if (!adjacent) {
@@ -2500,7 +2500,10 @@ export default function ReadChapterScreen() {
       ) : (
         <>
           <View
-            style={[styles.webViewContainer, { backgroundColor: readerCanvasColor }]}
+            style={[
+              styles.webViewContainer,
+              { backgroundColor: readerCanvasColor },
+            ]}
           >
             {isLoadingImages ? (
               <View style={styles.loadingContainer}>

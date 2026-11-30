@@ -76,7 +76,11 @@ export function getMangaImageSize(
   }
 
   if (!needsMangaImageHeaders(uri)) {
-    RNImage.getSize(uri, success, failure as ((error: any) => void) | undefined);
+    RNImage.getSize(
+      uri,
+      success,
+      failure as ((error: any) => void) | undefined
+    );
     return;
   }
 

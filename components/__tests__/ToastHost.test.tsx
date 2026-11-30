@@ -82,6 +82,8 @@ describe('ToastHost', () => {
 
     expect(getByText('Having trouble reaching MangaFire…')).toBeTruthy();
     expect(getByLabelText('Having trouble reaching MangaFire…')).toBeTruthy();
-    expect(queryAllByText('Having trouble reaching MangaFire…')).toHaveLength(1);
+    expect(queryAllByText('Having trouble reaching MangaFire…')).toHaveLength(
+      1
+    );
   });
 });

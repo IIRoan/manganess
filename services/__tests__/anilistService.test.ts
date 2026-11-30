@@ -106,7 +106,9 @@ describe('anilistService', () => {
     });
 
     it('returns null on network error', async () => {
-      (globalThis.fetch as jest.Mock).mockRejectedValue(new Error('Network error'));
+      (globalThis.fetch as jest.Mock).mockRejectedValue(
+        new Error('Network error')
+      );
 
       const result = await searchAnilistMangaByName('NetworkError');
       expect(result).toBeNull();
@@ -125,7 +127,9 @@ describe('anilistService', () => {
     });
 
     it('handles save mapping errors gracefully', async () => {
-      (mapping.saveMangaMapping as jest.Mock).mockRejectedValue(new Error('Save error'));
+      (mapping.saveMangaMapping as jest.Mock).mockRejectedValue(
+        new Error('Save error')
+      );
 
       // Should not throw
       await saveMangaMapping('id', 5, 'Title');
@@ -171,7 +175,10 @@ describe('anilistService', () => {
 
     it('throws error when auth check passes but no auth data', async () => {
       (getAuthData as jest.Mock)
-        .mockResolvedValueOnce({ accessToken: 'token', expiresAt: Date.now() + 10000 })
+        .mockResolvedValueOnce({
+          accessToken: 'token',
+          expiresAt: Date.now() + 10000,
+        })
         .mockResolvedValueOnce(null);
 
       await expect(updateMangaStatus(1, 'CURRENT', 10)).rejects.toThrow(
@@ -205,7 +212,8 @@ describe('anilistService', () => {
 
       (globalThis.fetch as jest.Mock)
         .mockResolvedValueOnce({
-          json: () => Promise.resolve({ data: { Media: { id: 7, title: {} } } }),
+          json: () =>
+            Promise.resolve({ data: { Media: { id: 7, title: {} } } }),
           ok: true,
         })
         .mockResolvedValueOnce({
@@ -239,7 +247,12 @@ describe('anilistService', () => {
         ok: true,
       });
 
-      const result = await updateAniListStatus('Unknown Manga', 'Reading', [], 0);
+      const result = await updateAniListStatus(
+        'Unknown Manga',
+        'Reading',
+        [],
+        0
+      );
 
       expect(result.success).toBe(false);
       expect(result.message).toContain('was not found on AniList');
@@ -411,7 +424,9 @@ describe('anilistService', () => {
 
       const results = await syncAllMangaWithAniList();
 
-      expect(results.some((r: string) => r.includes('not found on AniList'))).toBe(true);
+      expect(
+        results.some((r: string) => r.includes('not found on AniList'))
+      ).toBe(true);
     });
 
     it('handles On Hold status mapping', async () => {
@@ -519,7 +534,9 @@ describe('anilistService', () => {
 
       // Should have tried multiple times
       expect(globalThis.fetch).toHaveBeenCalledTimes(3);
-      expect(results.some((r: string) => r.includes('not found on AniList'))).toBe(true);
+      expect(
+        results.some((r: string) => r.includes('not found on AniList'))
+      ).toBe(true);
     });
   });
 });

@@ -84,7 +84,9 @@ describe('manga detail load timing', () => {
       hasInstantDetails: true,
       hasCachedChapters: true,
     });
-    mockAttemptLegacyMangaMigration.mockResolvedValue({ outcome: 'not_needed' });
+    mockAttemptLegacyMangaMigration.mockResolvedValue({
+      outcome: 'not_needed',
+    });
     mockFetchMangaDetails.mockImplementation(
       () =>
         new Promise((resolve) => {
@@ -95,7 +97,8 @@ describe('manga detail load timing', () => {
 
   it('hydrates bookmarked manga locally faster than network refresh', async () => {
     const timings: PhaseTiming[] = [];
-    let hydration: Awaited<ReturnType<typeof hydrateMangaFromLocal>> | undefined;
+    let hydration:
+      Awaited<ReturnType<typeof hydrateMangaFromLocal>> | undefined;
 
     await measurePhase(
       MANGA_DETAIL_LOAD_PHASES.LOCAL_HYDRATION,
@@ -147,7 +150,8 @@ describe('manga detail load timing', () => {
       },
       {
         phase: MANGA_DETAIL_LOAD_PHASES.READ_PROGRESS,
-        symptom: 'getReadChapters/getLastReadChapter/fetchBookmarkStatus re-read storage',
+        symptom:
+          'getReadChapters/getLastReadChapter/fetchBookmarkStatus re-read storage',
         fix: 'reuse hydrateMangaFromLocal mangaData',
       },
       {

@@ -39,15 +39,20 @@ jest.mock('@/services/offlineCacheService', () => ({
   },
 }));
 
-const { searchTitles, titleExists, fetchTitleDetailsIfExists } = require('@/services/mangaFireApi');
+const {
+  searchTitles,
+  titleExists,
+  fetchTitleDetailsIfExists,
+} = require('@/services/mangaFireApi');
 const {
   getMangaData,
   replaceBookmark,
   setMangaData,
 } = require('@/services/bookmarkService');
-const { getLastReadManga, setLastReadManga } = require(
-  '@/services/readChapterService'
-);
+const {
+  getLastReadManga,
+  setLastReadManga,
+} = require('@/services/readChapterService');
 const { offlineCacheService } = require('@/services/offlineCacheService');
 
 describe('mangaIdMigrationService', () => {
@@ -256,11 +261,7 @@ describe('mangaIdMigrationService', () => {
       });
 
       expect(setMangaData).toHaveBeenCalled();
-      expect(setLastReadManga).toHaveBeenCalledWith(
-        '703y6',
-        'One Piece',
-        '5'
-      );
+      expect(setLastReadManga).toHaveBeenCalledWith('703y6', 'One Piece', '5');
     });
   });
 
@@ -350,7 +351,9 @@ describe('mangaIdMigrationService', () => {
         hintTitle: 'One Piece',
       });
 
-      const attempts = await AsyncStorage.getItem('manga_id_migration_attempts');
+      const attempts = await AsyncStorage.getItem(
+        'manga_id_migration_attempts'
+      );
       expect(attempts).toContain('one-piece');
     });
   });

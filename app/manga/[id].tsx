@@ -1687,11 +1687,15 @@ export default function MangaDetailScreen() {
         };
       });
     } catch (error) {
-      logger().warn('Storage', 'Failed to persist hide-extra-chapters setting', {
-        mangaId: id,
-        hideExtraChapters: nextValue,
-        error,
-      });
+      logger().warn(
+        'Storage',
+        'Failed to persist hide-extra-chapters setting',
+        {
+          mangaId: id,
+          hideExtraChapters: nextValue,
+          error,
+        }
+      );
     }
 
     showToast({
@@ -2238,8 +2242,7 @@ export default function MangaDetailScreen() {
   const { scrollHandler } = useParallaxScroll((event) => {
     'worklet';
     const offsetY = event.contentOffset.y;
-    const maxScroll =
-      event.contentSize.height - event.layoutMeasurement.height;
+    const maxScroll = event.contentSize.height - event.layoutMeasurement.height;
     const progress =
       maxScroll > 0 ? Math.min(Math.max(offsetY / maxScroll, 0), 1) : 0;
     scrollProgressSV.value = progress;
@@ -2327,8 +2330,7 @@ export default function MangaDetailScreen() {
     );
   }, [lastReadChapter, mangaDetails?.chapters]);
 
-  const shouldUseDownAction =
-    scrollDirection === 'down' && !isNearBottom;
+  const shouldUseDownAction = scrollDirection === 'down' && !isNearBottom;
 
   useEffect(() => {
     setHasJumpedToLatestRead(false);

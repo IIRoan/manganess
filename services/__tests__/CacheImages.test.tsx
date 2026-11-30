@@ -123,11 +123,7 @@ describe('CacheImages', () => {
     it('caches manga images with mangaId', async () => {
       const url = 'https://example.com/manga-cover.jpg';
       const mangaId = 'manga-123';
-      const result = await imageCache.getCachedImagePath(
-        url,
-        'manga',
-        mangaId
-      );
+      const result = await imageCache.getCachedImagePath(url, 'manga', mangaId);
 
       expect(typeof result).toBe('string');
       expect(result.length).toBeGreaterThan(0);

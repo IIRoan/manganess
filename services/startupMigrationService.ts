@@ -25,10 +25,7 @@ const STARTUP_MIGRATION_COMPLETED_KEY = 'startup_migration_completed_v1';
 export { isLegacySplitStorageKey } from '@/utils/legacyStorageKeys';
 
 export type StartupMigrationPhase =
-  | 'checking'
-  | 'migrating_storage'
-  | 'migrating_ids'
-  | 'complete';
+  'checking' | 'migrating_storage' | 'migrating_ids' | 'complete';
 
 export interface StartupMigrationProgress {
   phase: StartupMigrationPhase;
@@ -95,9 +92,9 @@ export function buildStartupCheckingProgress(
 
   return {
     phase: 'checking',
-  ...(needsBoth
-    ? STARTUP_MIGRATION_MESSAGES.checkingBoth
-    : STARTUP_MIGRATION_MESSAGES.checking),
+    ...(needsBoth
+      ? STARTUP_MIGRATION_MESSAGES.checkingBoth
+      : STARTUP_MIGRATION_MESSAGES.checking),
   };
 }
 
@@ -202,9 +199,13 @@ export async function collectLegacyMangaIds(
       }
     }
   } catch (error) {
-    logger().warn('Storage', 'Failed to read bookmark index during migration scan', {
-      error: error instanceof Error ? error.message : String(error),
-    });
+    logger().warn(
+      'Storage',
+      'Failed to read bookmark index during migration scan',
+      {
+        error: error instanceof Error ? error.message : String(error),
+      }
+    );
   }
 
   return Array.from(ids);

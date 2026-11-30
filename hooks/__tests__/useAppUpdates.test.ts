@@ -77,7 +77,9 @@ describe('useAppUpdates', () => {
     });
 
     it('handles errors during update check', async () => {
-      updateService.checkForUpdate.mockRejectedValue(new Error('Network error'));
+      updateService.checkForUpdate.mockRejectedValue(
+        new Error('Network error')
+      );
 
       const { result } = renderHook(() => useAppUpdates());
 

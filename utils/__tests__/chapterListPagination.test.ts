@@ -29,11 +29,7 @@ describe('chapterListPagination', () => {
 
     it('picks the lowest chapter number from a newest-first partial page', () => {
       // Page 1 of a long series: chapters 2427..2368 — not the real first chapter.
-      const partialPage = [
-        chapter('2427'),
-        chapter('2426'),
-        chapter('2368'),
-      ];
+      const partialPage = [chapter('2427'), chapter('2426'), chapter('2368')];
 
       expect(pickOldestChapter(partialPage)?.number).toBe('2368');
     });
@@ -54,12 +50,9 @@ describe('chapterListPagination', () => {
       const existing = [chapter('100'), chapter('99')];
       const incoming = [chapter('99'), chapter('98'), chapter('97')];
 
-      expect(appendUniqueChapters(existing, incoming).map((c) => c.number)).toEqual([
-        '100',
-        '99',
-        '98',
-        '97',
-      ]);
+      expect(
+        appendUniqueChapters(existing, incoming).map((c) => c.number)
+      ).toEqual(['100', '99', '98', '97']);
     });
 
     it('returns the same array reference when nothing new is added', () => {
@@ -279,7 +272,9 @@ describe('chapterListPagination', () => {
     it('treats hasMore:false pagination as a durable full list', () => {
       expect(
         isChapterListCacheComplete({
-          chapters: Array.from({ length: 120 }, (_, i) => chapter(String(i + 1))),
+          chapters: Array.from({ length: 120 }, (_, i) =>
+            chapter(String(i + 1))
+          ),
           totalChapters: 2432,
           chapterPagination: { hasMore: false, nextPage: 42, lastPage: 41 },
         })
@@ -289,7 +284,9 @@ describe('chapterListPagination', () => {
     it('does not treat a page-1 preview as complete', () => {
       expect(
         isChapterListCacheComplete({
-          chapters: Array.from({ length: 60 }, (_, i) => chapter(String(60 - i))),
+          chapters: Array.from({ length: 60 }, (_, i) =>
+            chapter(String(60 - i))
+          ),
           totalChapters: 1241,
           chapterPagination: { hasMore: true, nextPage: 2 },
         })
@@ -400,7 +397,9 @@ describe('chapterListPagination', () => {
     it('does not reopen a crawl when chapterPagination.hasMore is false', () => {
       expect(
         resolveCachedChapterPagination({
-          chapters: Array.from({ length: 120 }, (_, i) => chapter(String(i + 1))),
+          chapters: Array.from({ length: 120 }, (_, i) =>
+            chapter(String(i + 1))
+          ),
           totalChapters: 2432,
           chapterPagination: {
             hasMore: false,

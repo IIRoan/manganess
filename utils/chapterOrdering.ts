@@ -110,8 +110,7 @@ export const findPreviousChapterInList = <T extends { number: string }>(
 
 export const sortChaptersByNumber = <T extends { number: string }>(
   items: T[]
-): T[] =>
-  [...items].sort((a, b) => compareChapterNumbers(a.number, b.number));
+): T[] => [...items].sort((a, b) => compareChapterNumbers(a.number, b.number));
 
 export const filterChaptersUpTo = (
   chapters: Chapter[],

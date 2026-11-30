@@ -37,9 +37,7 @@ export function resetHydrateMangaFromLocalForTests(): void {
   inflightDisplayHydrations = new Map();
 }
 
-export function firstRouteParam(
-  value: string | string[] | undefined
-): string {
+export function firstRouteParam(value: string | string[] | undefined): string {
   if (typeof value === 'string') {
     return value;
   }

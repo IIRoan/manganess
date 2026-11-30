@@ -61,7 +61,12 @@ jest.mock('@/constants/env', () => ({
   isDebugEnabled: jest.fn(() => false),
 }));
 
-import { imageCache, useImageCache, useMangaImageCache, useDownloadImageCache } from '../CacheImages';
+import {
+  imageCache,
+  useImageCache,
+  useMangaImageCache,
+  useDownloadImageCache,
+} from '../CacheImages';
 import { isDebugEnabled } from '@/constants/env';
 
 describe('CacheImages', () => {
@@ -71,7 +76,10 @@ describe('CacheImages', () => {
     // Reset mock return values
     mockFileExists.mockReturnValue(false);
     mockFileInfo.mockReturnValue({ exists: false, size: 0 });
-    mockDownloadFileAsync.mockResolvedValue({ uri: mockFileUri, info: () => ({ exists: true, size: 1024 }) });
+    mockDownloadFileAsync.mockResolvedValue({
+      uri: mockFileUri,
+      info: () => ({ exists: true, size: 1024 }),
+    });
   });
 
   describe('imageCache singleton', () => {
@@ -288,7 +296,9 @@ describe('CacheImages', () => {
     });
 
     it('handles errors and returns empty stats', async () => {
-      jest.spyOn(AsyncStorage, 'getItem').mockRejectedValueOnce(new Error('Storage error'));
+      jest
+        .spyOn(AsyncStorage, 'getItem')
+        .mockRejectedValueOnce(new Error('Storage error'));
 
       // Re-initialize cache with error
       const stats = await imageCache.getCacheStats();
@@ -725,7 +735,11 @@ describe('CacheImages', () => {
         3
       );
 
-      const cachedPath = await imageCache.getChapterImagePath('manga123', '5', 3);
+      const cachedPath = await imageCache.getChapterImagePath(
+        'manga123',
+        '5',
+        3
+      );
       // Either returns a path string or null
       expect(cachedPath === null || typeof cachedPath === 'string').toBe(true);
     });
@@ -734,7 +748,11 @@ describe('CacheImages', () => {
       mockFileExists.mockReturnValue(false);
       mockFileInfo.mockReturnValue({ exists: false, size: 0 });
 
-      const cachedPath = await imageCache.getChapterImagePath('nonexistent', '1', 1);
+      const cachedPath = await imageCache.getChapterImagePath(
+        'nonexistent',
+        '1',
+        1
+      );
       expect(cachedPath).toBe(null);
     });
   });
@@ -755,7 +773,8 @@ describe('CacheImages', () => {
         'manga-cover-test'
       );
 
-      const cachedPath = await imageCache.getCachedMangaImagePath('manga-cover-test');
+      const cachedPath =
+        await imageCache.getCachedMangaImagePath('manga-cover-test');
       // Either returns a path string or null
       expect(cachedPath === null || typeof cachedPath === 'string').toBe(true);
     });
@@ -763,7 +782,8 @@ describe('CacheImages', () => {
     it('returns null when manga cover is not cached', async () => {
       mockFileExists.mockReturnValue(false);
 
-      const cachedPath = await imageCache.getCachedMangaImagePath('nonexistent-manga');
+      const cachedPath =
+        await imageCache.getCachedMangaImagePath('nonexistent-manga');
       expect(cachedPath).toBe(null);
     });
   });
@@ -814,7 +834,9 @@ describe('CacheImages', () => {
       });
 
       // Should not throw
-      await expect(imageCache.deleteChapterCache('manga-delete-error', 'ch1')).resolves.not.toThrow();
+      await expect(
+        imageCache.deleteChapterCache('manga-delete-error', 'ch1')
+      ).resolves.not.toThrow();
     });
   });
 
@@ -864,7 +886,9 @@ describe('CacheImages', () => {
       });
 
       // Should not throw
-      await expect(imageCache.deleteMangaDownloadCache('manga-delete-all-error')).resolves.not.toThrow();
+      await expect(
+        imageCache.deleteMangaDownloadCache('manga-delete-all-error')
+      ).resolves.not.toThrow();
     });
   });
 
@@ -972,8 +996,15 @@ describe('CacheImages', () => {
       });
 
       // Cache some images
-      await imageCache.getCachedImagePath('https://example.com/img1.jpg', 'manga', 'manga1');
-      await imageCache.getCachedImagePath('https://example.com/img2.jpg', 'search');
+      await imageCache.getCachedImagePath(
+        'https://example.com/img1.jpg',
+        'manga',
+        'manga1'
+      );
+      await imageCache.getCachedImagePath(
+        'https://example.com/img2.jpg',
+        'search'
+      );
 
       const stats = await imageCache.getCacheStats();
 
@@ -992,8 +1023,18 @@ describe('CacheImages', () => {
       });
 
       // Cache some chapter images
-      await imageCache.cacheChapterImage('https://example.com/p1.jpg', 'manga-stats', 'ch1', 1);
-      await imageCache.cacheChapterImage('https://example.com/p2.jpg', 'manga-stats', 'ch1', 2);
+      await imageCache.cacheChapterImage(
+        'https://example.com/p1.jpg',
+        'manga-stats',
+        'ch1',
+        1
+      );
+      await imageCache.cacheChapterImage(
+        'https://example.com/p2.jpg',
+        'manga-stats',
+        'ch1',
+        2
+      );
 
       const stats = await imageCache.getDownloadCacheStats('manga-stats');
 
@@ -1009,14 +1050,20 @@ describe('CacheImages', () => {
       mockFileInfo.mockReturnValue({ exists: true, size: 512 });
 
       // First call creates metadata
-      await imageCache.getCachedImagePath('https://example.com/stale-search-unique.jpg', 'search');
+      await imageCache.getCachedImagePath(
+        'https://example.com/stale-search-unique.jpg',
+        'search'
+      );
 
       // Simulate time passing (metadata will be stale)
       const originalDateNow = Date.now;
       Date.now = jest.fn(() => originalDateNow() + 2 * 60 * 60 * 1000); // 2 hours later
 
       // Second call should refresh the stale metadata
-      const result = await imageCache.getCachedImagePath('https://example.com/stale-search-unique.jpg', 'search');
+      const result = await imageCache.getCachedImagePath(
+        'https://example.com/stale-search-unique.jpg',
+        'search'
+      );
 
       expect(result).toContain('file://');
       Date.now = originalDateNow;
@@ -1026,7 +1073,10 @@ describe('CacheImages', () => {
       mockFileExists.mockReturnValue(true);
       mockFileInfo.mockReturnValue({ exists: true, size: 768 });
 
-      const result = await imageCache.getCachedImagePath('https://example.com/no-meta-search-unique.jpg', 'search');
+      const result = await imageCache.getCachedImagePath(
+        'https://example.com/no-meta-search-unique.jpg',
+        'search'
+      );
 
       expect(result).toContain('file://');
     });
@@ -1037,7 +1087,10 @@ describe('CacheImages', () => {
       // File doesn't exist initially
       let fileExists = false;
       mockFileExists.mockImplementation(() => fileExists);
-      mockFileInfo.mockImplementation(() => ({ exists: fileExists, size: fileExists ? 256 : 0 }));
+      mockFileInfo.mockImplementation(() => ({
+        exists: fileExists,
+        size: fileExists ? 256 : 0,
+      }));
 
       // Download fails, but file exists after (e.g., race condition)
       mockDownloadFileAsync.mockImplementation(async () => {
@@ -1045,7 +1098,10 @@ describe('CacheImages', () => {
         throw new Error('Download failed but file exists');
       });
 
-      const result = await imageCache.getCachedImagePath('https://example.com/race-condition-unique.jpg', 'search');
+      const result = await imageCache.getCachedImagePath(
+        'https://example.com/race-condition-unique.jpg',
+        'search'
+      );
 
       // Should return cached file path since file exists after error
       expect(result).toBeDefined();
@@ -1062,10 +1118,20 @@ describe('CacheImages', () => {
       });
 
       // First cache
-      await imageCache.cacheChapterImage('https://example.com/dl-update-unique.jpg', 'dl-manga-unique', 'ch1', 5);
+      await imageCache.cacheChapterImage(
+        'https://example.com/dl-update-unique.jpg',
+        'dl-manga-unique',
+        'ch1',
+        5
+      );
 
       // Second access should update lastAccessed
-      const result = await imageCache.cacheChapterImage('https://example.com/dl-update-unique.jpg', 'dl-manga-unique', 'ch1', 5);
+      const result = await imageCache.cacheChapterImage(
+        'https://example.com/dl-update-unique.jpg',
+        'dl-manga-unique',
+        'ch1',
+        5
+      );
 
       expect(result).toContain('file://');
     });
@@ -1074,7 +1140,11 @@ describe('CacheImages', () => {
       mockFileExists.mockReturnValue(true);
       mockFileInfo.mockReturnValue({ exists: true, size: 512 });
 
-      const result = await imageCache.getCachedImagePath('https://example.com/dl-no-meta-unique.jpg', 'download', 'dl-no-meta-manga-unique');
+      const result = await imageCache.getCachedImagePath(
+        'https://example.com/dl-no-meta-unique.jpg',
+        'download',
+        'dl-no-meta-manga-unique'
+      );
 
       expect(result).toContain('file://');
     });
@@ -1090,14 +1160,23 @@ describe('CacheImages', () => {
       });
 
       // First cache
-      await imageCache.cacheChapterImage('https://example.com/stale-chapter-unique.jpg', 'stale-ch-manga-unique', 'ch5', 10);
+      await imageCache.cacheChapterImage(
+        'https://example.com/stale-chapter-unique.jpg',
+        'stale-ch-manga-unique',
+        'ch5',
+        10
+      );
 
       // File no longer exists
       mockFileExists.mockReturnValue(false);
       mockFileInfo.mockReturnValue({ exists: false, size: 0 });
 
       // Get chapter path - should return null and clean metadata
-      const result = await imageCache.getChapterImagePath('stale-ch-manga-unique', 'ch5', 10);
+      const result = await imageCache.getChapterImagePath(
+        'stale-ch-manga-unique',
+        'ch5',
+        10
+      );
 
       expect(result).toBeNull();
     });

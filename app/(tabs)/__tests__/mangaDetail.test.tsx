@@ -12,13 +12,15 @@ describe('Manga detail load bottleneck report', () => {
       {
         phase: MANGA_DETAIL_LOAD_PHASES.NETWORK_DETAILS,
         what: 'fetchMangaDetails() was awaited inside Promise.all before setIsLoading(false)',
-        impact: 'Bookmarked manga still waited on title + chapter API even with cache',
+        impact:
+          'Bookmarked manga still waited on title + chapter API even with cache',
         fix: 'Cached chapter lists refresh in the background',
       },
       {
         phase: MANGA_DETAIL_LOAD_PHASES.READ_PROGRESS,
         what: 'getReadChapters, fetchBookmarkStatus, getLastReadChapter each called getMangaData again',
-        impact: '3 extra AsyncStorage reads after hydration already loaded mangaData',
+        impact:
+          '3 extra AsyncStorage reads after hydration already loaded mangaData',
         fix: 'Skip when hydration already provided bookmark progress',
       },
       {

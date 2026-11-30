@@ -75,7 +75,9 @@ import { chapterStorageService } from '../chapterStorageService';
 import { webViewRequestInterceptor } from '../webViewRequestInterceptor';
 
 const mockLoadOnlineChapterImages =
-  loadOnlineChapterImages as jest.MockedFunction<typeof loadOnlineChapterImages>;
+  loadOnlineChapterImages as jest.MockedFunction<
+    typeof loadOnlineChapterImages
+  >;
 
 describe('downloadManagerService modern download path', () => {
   beforeEach(() => {
@@ -91,7 +93,9 @@ describe('downloadManagerService modern download path', () => {
       availableSpace: 5 * 1024 * 1024 * 1024,
       oldestDownload: 0,
     });
-    (chapterStorageService.downloadAndSaveImage as jest.Mock).mockImplementation(
+    (
+      chapterStorageService.downloadAndSaveImage as jest.Mock
+    ).mockImplementation(
       async (_mangaId: string, _chapterNumber: string, image: any) => ({
         ...image,
         localPath: `file://downloads/${image.pageNumber}.jpg`,
@@ -143,7 +147,9 @@ describe('downloadManagerService modern download path', () => {
     );
 
     expect(mockLoadOnlineChapterImages).toHaveBeenCalledWith('zkz23', '40');
-    expect(webViewRequestInterceptor.onRequestIntercepted).not.toHaveBeenCalled();
+    expect(
+      webViewRequestInterceptor.onRequestIntercepted
+    ).not.toHaveBeenCalled();
     expect(chapterStorageService.downloadAndSaveImage).toHaveBeenCalled();
     expect(chapterStorageService.saveChapterImages).toHaveBeenCalled();
     expect(result.success).toBe(true);

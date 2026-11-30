@@ -57,7 +57,9 @@ export const ToastHost: React.FC = () => {
       return Math.max(insets.bottom, 8) + 12;
     }
     // Sit just above the floating tab bar: inset + bar bottom gap + bar height + toast gap
-    return insets.bottom + TAB_BAR_BOTTOM_GAP + TAB_BAR_HEIGHT + TOAST_ABOVE_TAB_GAP;
+    return (
+      insets.bottom + TAB_BAR_BOTTOM_GAP + TAB_BAR_HEIGHT + TOAST_ABOVE_TAB_GAP
+    );
   }, [insets.bottom, pathname]);
 
   useEffect(() => {

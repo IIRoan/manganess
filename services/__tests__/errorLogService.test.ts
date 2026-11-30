@@ -1,8 +1,5 @@
 import { Platform } from 'react-native';
-import {
-  errorLogService,
-  serializeErrorData,
-} from '../errorLogService';
+import { errorLogService, serializeErrorData } from '../errorLogService';
 
 jest.mock('expo-updates', () => ({
   updateId: 'test-update-id',
@@ -33,8 +30,9 @@ describe('serializeErrorData', () => {
 
   it('serializes axios-like errors nested in data', () => {
     const error = new Error('Request failed with status code 403');
-    (error as Error & { response?: { status: number }; code?: string }).response =
-    { status: 403 };
+    (
+      error as Error & { response?: { status: number }; code?: string }
+    ).response = { status: 403 };
     (error as Error & { code?: string }).code = 'ERR_BAD_REQUEST';
     (error as Error & { config?: { url: string } }).config = {
       url: 'https://mangafire.to/api/titles/1',
@@ -65,7 +63,10 @@ describe('errorLogService', () => {
       'error',
       'Service',
       'Failed to load manga details',
-      { mangaId: 'ro8ro', error: new Error('Timed out waiting for MangaFire protection module') }
+      {
+        mangaId: 'ro8ro',
+        error: new Error('Timed out waiting for MangaFire protection module'),
+      }
     );
 
     const entries = await errorLogService.getEntries();
@@ -150,7 +151,7 @@ describe('errorLogService', () => {
     const writeSpy = jest
       .spyOn(File.prototype, 'write')
       .mockRejectedValue(new Error('ENOSPC'));
-    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => { });
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
 
     try {
       errorLogService.recordFromLogger('error', 'Service', 'boom');
@@ -170,7 +171,7 @@ describe('errorLogService', () => {
     };
     const writeSpy = jest.spyOn(File.prototype, 'write');
     writeSpy.mockRejectedValueOnce(new Error('ENOSPC'));
-    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => { });
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
 
     try {
       errorLogService.recordFromLogger('error', 'Service', 'first');

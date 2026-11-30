@@ -193,15 +193,15 @@ describe('hydrateMangaFromLocal', () => {
 
 describe('manga route preview', () => {
   it('accepts a matching previewId with title or cover', () => {
-    expect(
-      hasTrustedMangaRoutePreview('abc12', 'abc12', 'One Piece', '')
-    ).toBe(true);
+    expect(hasTrustedMangaRoutePreview('abc12', 'abc12', 'One Piece', '')).toBe(
+      true
+    );
     expect(
       hasTrustedMangaRoutePreview('abc12', 'abc12', '', 'https://cover.jpg')
     ).toBe(true);
-    expect(
-      hasTrustedMangaRoutePreview('abc12', 'other', 'One Piece', '')
-    ).toBe(false);
+    expect(hasTrustedMangaRoutePreview('abc12', 'other', 'One Piece', '')).toBe(
+      false
+    );
   });
 
   it('builds title-only details without chapters', () => {

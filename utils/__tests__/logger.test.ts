@@ -99,10 +99,7 @@ describe('logger', () => {
       const data = { key: 'value', count: 42 };
       log.info('UI', 'Message with data', data);
 
-      expect(consoleSpy.info).toHaveBeenCalledWith(
-        expect.any(String),
-        data
-      );
+      expect(consoleSpy.info).toHaveBeenCalledWith(expect.any(String), data);
     });
   });
 
@@ -180,10 +177,9 @@ describe('logger', () => {
       );
 
       expect(dataFn).toHaveBeenCalled();
-      expect(consoleSpy.info).toHaveBeenCalledWith(
-        expect.any(String),
-        { extra: 'info' }
-      );
+      expect(consoleSpy.info).toHaveBeenCalledWith(expect.any(String), {
+        extra: 'info',
+      });
     });
   });
 
