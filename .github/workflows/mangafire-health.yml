@@ -1,4 +1,4 @@
-name: MangaFire Live Health
+name: MangaNess Reader Compatibility
 
 on:
   schedule:
@@ -12,12 +12,16 @@ concurrency: mangafire-live-health
 
 jobs:
   smoke:
-    name: Live adapter smoke check
+    name: MangaNess reader contract check
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      diagnostic: ${{ steps.reader.outputs.diagnostic }}
+      adapter_failure: ${{ steps.reader.outputs.adapter_failure }}
     env:
       CI: true
       EXPO_PUBLIC_MANGA_API_URL: https://mangafire.to
+      PLAYWRIGHT_HEADLESS: 'false'
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -33,19 +37,32 @@ jobs:
       - name: Install Chromium
         run: bunx playwright install --with-deps chromium
 
-      - name: Check live MangaFire integration
-        timeout-minutes: 3
-        run: bun run check:mangafire
+      - name: Check MangaNess reading method
+        id: reader
+        timeout-minutes: 5
+        run: xvfb-run --auto-servernum bun run check:mangafire
 
   notify:
     name: Notify Discord on failure
     needs: smoke
-    if: failure() && github.ref_name == github.event.repository.default_branch
+    if: failure() && github.ref_name == github.event.repository.default_branch && needs.smoke.outputs.adapter_failure == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - name: Send alert
+      - name: Checkout notification formatter
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Send reader integration alert
         env:
+          DIAGNOSTIC: ${{ needs.smoke.outputs.diagnostic }}
+          TRIGGER: ${{ github.event_name }}
           DISCORD_WEBHOOK_URL: ${{ secrets.MANGAFIRE_DISCORD_WEBHOOK_URL }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           BRANCH: ${{ github.ref_name }}
@@ -54,8 +71,7 @@ jobs:
             echo "::error::MANGAFIRE_DISCORD_WEBHOOK_URL is not configured"
             exit 1
           fi
-          payload=$(jq -n --arg url "$RUN_URL" --arg branch "$BRANCH" \
-            '{content: ("⚠️ MangaNess: MangaFire live smoke check failed on `" + $branch + "`. This can indicate an upstream/API/verification issue or a monitor setup failure. Logs: " + $url), allowed_mentions: {parse: []}}')
+          payload=$(bun scripts/mangafire-monitor-report.ts)
           curl --fail --silent --show-error \
             --connect-timeout 10 --max-time 20 --retry 2 \
             --header 'Content-Type: application/json' \

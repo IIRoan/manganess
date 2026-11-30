@@ -46,24 +46,35 @@ when validation or recovery fails. Diagnostics omit signing tokens and search qu
 Tests execute the injected JavaScript against simulated site changes. An entirely
 new signing protocol still needs a reviewed app/OTA update.
 
-## Scheduled live check
+## Scheduled reader compatibility check
 
-`.github/workflows/mangafire-health.yml` runs at **00:23 and 12:23 UTC** and can
-also be started manually. GitHub cron workflows only run from the default branch,
-so this workflow must be merged into `main` to activate the schedule. Each run
-tests the code on the selected/default branch, using the real adapter and live
-catalogue IDs: feeds, search, details, two chapter pages when available, genres,
-and one actual reader image.
+`.github/workflows/mangafire-health.yml` runs at **00:23 and 12:23 UTC**, or by
+manual dispatch on a selected branch. Scheduled runs use the default branch.
+This tests **MangaNess's reading method, not MangaFire's uptime**: production
+signing/decoding and normalization, title and chapter discovery, pagination,
+page extraction, and decoding an actual reader image. Live IDs avoid fixture rot.
 
-Failures send a Discord message with the Actions log link, using the repository
-secret `MANGAFIRE_DISCORD_WEBHOOK_URL`. A separate notification job keeps the
-secret away from the browser runner and can alert even if the smoke job times out.
-The URL is never stored in source. Only failed default-branch runs send alerts;
-successes and development-branch test runs do not. Alerts can also indicate a
-runner/setup problem or Cloudflare blocking the runner, not necessarily a global
-site outage; the failed stage is recorded in the logs.
+Before adapter requests, an independent control observes MangaFire's own
+successful JSON catalogue request and rendered manga links. An explicit
+production adapter/contract error can alert only when this control succeeds,
+after bounded request recovery and one fresh-session retry. An incompatible
+protection interface on an otherwise working site also counts as adapter failure.
 
-Run locally with `bunx playwright install chromium` followed by
-`bun run check:mangafire`. An existing Chromium installation can be used via
-`PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`. Playwright is a pinned development-only
-dependency; it is not part of the mobile runtime.
+HTTP failures, rate limits, outages, incomplete verification, runner/setup errors,
+empty samples, and image/network timeouts are **inconclusive**, not adapter
+regressions. They remain non-passing checks with an Actions summary, but send
+**no Discord message**. They are never reported as a healthy reader check.
+Without a working source control, an adapter failure cannot be confirmed.
+
+Only confirmed adapter failures on the default branch notify Discord, using
+`MANGAFIRE_DISCORD_WEBHOOK_URL`. The separate notification job never gives this
+secret to the browser runner. Its branded embed names the MangaNess reader
+failure, branch, stage, details, timestamp, and log link—not a site outage.
+Successes and development-branch runs stay silent.
+
+CI uses ordinary full Chromium under Xvfb, without stealth settings or challenge
+automation, and allows the site's normal verification to finish. Run locally with
+`bunx playwright install chromium` then `bun run check:mangafire` (headless by
+default). Set `PLAYWRIGHT_HEADLESS=false` with a display for full Chromium, or
+`PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` for an existing installation. Playwright is
+pinned and development-only; it is not part of the mobile runtime.
