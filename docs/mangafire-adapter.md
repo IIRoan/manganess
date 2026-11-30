@@ -45,24 +45,3 @@ when validation or recovery fails. Diagnostics omit signing tokens and search qu
 
 Tests execute the injected JavaScript against simulated site changes. An entirely
 new signing protocol still needs a reviewed app/OTA update.
-
-## Scheduled live check
-
-`.github/workflows/mangafire-health.yml` runs at **00:23 and 12:23 UTC** and can
-also be started manually. GitHub cron workflows only run from the default branch,
-so this workflow must be merged into `main` to activate the schedule. Each run
-tests the code on the selected/default branch, using the real adapter and live
-catalogue IDs: feeds, search, details, two chapter pages when available, genres,
-and one actual reader image.
-
-Failures send a Discord message with the Actions log link, using the repository
-secret `MANGAFIRE_DISCORD_WEBHOOK_URL`. A separate notification job keeps the
-secret away from the browser runner and can alert even if the smoke job times out.
-The URL is never stored in source. Successes do not send notifications. Alerts can also indicate a
-runner/setup problem or Cloudflare blocking the runner, not necessarily a global
-site outage; the failed stage is recorded in the logs.
-
-Run locally with `bunx playwright install chromium` followed by
-`bun run check:mangafire`. An existing Chromium installation can be used via
-`PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`. Playwright is a pinned development-only
-dependency; it is not part of the mobile runtime.
