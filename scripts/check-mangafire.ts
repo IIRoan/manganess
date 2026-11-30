@@ -150,10 +150,11 @@ async function main() {
       return normalizeMangaFireV2Response(path, result.data) as T;
     }
 
+    // Match fetchTrendingTitles and fetchTitleChaptersPage, not synthetic one-item queries.
     const trending = await read<ApiPaginated<ApiTitleSummary>>('/top-titles', {
       type: 'trending',
       days: 7,
-      limit: 1,
+      limit: 30,
     });
     assert(trending.items.length, 'No live reader sample available');
 
@@ -168,14 +169,12 @@ async function main() {
     const chapters = await read<ApiPaginated<ApiChapterSummary>>(chapterPath, {
       language,
       page: 1,
-      limit: 1,
     });
     assert(chapters.items.length, 'Selected title has no chapters');
     if (chapters.meta?.hasNext) {
       const next = await read<ApiPaginated<ApiChapterSummary>>(chapterPath, {
         language,
         page: 2,
-        limit: 1,
       });
       assert(next.items.length, 'Next chapter page is empty');
       if (next.items[0]!.id === chapters.items[0]!.id)
