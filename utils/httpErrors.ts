@@ -1,3 +1,5 @@
+import { isMangaFireAdapterError } from '@/services/mangaFireAdapterError';
+
 const RATE_LIMIT_DELAYS_MS = [5000, 15000, 30000, 45000] as const;
 /** Intermittent WAF/VRF 403s often clear after a short pause + fresh token. */
 const FORBIDDEN_DELAYS_MS = [1500, 3500, 7000] as const;
@@ -62,21 +64,15 @@ export function summarizeApiError(error: unknown): {
 }
 
 export function isRateLimitError(error: unknown): boolean {
-  return (
-    getHttpStatus(error) === 429 || getErrorMessage(error).includes('429')
-  );
+  return getHttpStatus(error) === 429 || getErrorMessage(error).includes('429');
 }
 
 export function isForbiddenError(error: unknown): boolean {
-  return (
-    getHttpStatus(error) === 403 || getErrorMessage(error).includes('403')
-  );
+  return getHttpStatus(error) === 403 || getErrorMessage(error).includes('403');
 }
 
 export function isNotFoundError(error: unknown): boolean {
-  return (
-    getHttpStatus(error) === 404 || getErrorMessage(error).includes('404')
-  );
+  return getHttpStatus(error) === 404 || getErrorMessage(error).includes('404');
 }
 
 export function isCloudflareError(error: unknown): boolean {
@@ -182,7 +178,9 @@ export async function withApiRetry<T>(
     try {
       return await operation();
     } catch (error) {
-      if (isNotFoundError(error)) {
+      // The adapter already exhausted its bounded repair budget. Retrying here
+      // would multiply probes/reloads and cannot teach it an unknown protocol.
+      if (isNotFoundError(error) || isMangaFireAdapterError(error)) {
         throw error;
       }
 

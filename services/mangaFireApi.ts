@@ -62,7 +62,7 @@ export interface ApiPoster {
 }
 
 export interface ApiTitleSummary {
-  id: number;
+  id: number | string;
   hid: string;
   slug: string;
   title: string;
@@ -98,7 +98,7 @@ export interface ApiTitleDetails extends ApiTitleSummary {
 }
 
 export interface ApiChapterSummary {
-  id: number;
+  id: number | string;
   number: number | string;
   name?: string;
   language?: string;
@@ -597,7 +597,9 @@ export function mapApiTitleToMangaDetails(
     reviewCount: title.ratingCount != null ? String(title.ratingCount) : '0',
     bannerImage: poster,
     chapters: mappedChapters,
-    ...(typeof reportedTotal === 'number' ? { totalChapters: reportedTotal } : {}),
+    ...(typeof reportedTotal === 'number'
+      ? { totalChapters: reportedTotal }
+      : {}),
     type: title.type,
   };
 }
@@ -760,8 +762,8 @@ export function extractChapterIdFromUrl(chapterUrl: string): string | null {
   if (!chapterUrl) return null;
 
   const patterns = [
-    /\/chapter\/(\d+)(?:[/?#]|$)/i,
-    /\/api\/chapters\/(\d+)(?:[/?#]|$)/i,
+    /\/chapter\/([a-z0-9][a-z0-9_-]*)(?:[/?#]|$)/i,
+    /\/api\/(?:v2\/)?chapters\/([a-z0-9][a-z0-9_-]*)(?:[/?#]|$)/i,
     /\/ajax\/read\/chapter\/(\d+)(?:[/?#]|$)/i,
   ];
 

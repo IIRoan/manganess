@@ -1,5 +1,15 @@
 import { reportWait } from '@/services/telemetryService';
 import { logger } from '@/utils/logger';
+import { VRF_PROTECTION_HELPERS_JS } from '@/services/mangaFireProtectionScript';
+import {
+  isMangaFireAdapterError,
+  MANGA_FIRE_ADAPTER_ERROR,
+  MangaFireAdapterError,
+} from '@/services/mangaFireAdapterError';
+import {
+  mapMangaFireV2Request,
+  normalizeMangaFireV2Response,
+} from '@/services/mangaFireV2Compat';
 
 export interface VrfRequest {
   path: string;
@@ -28,15 +38,20 @@ type VrfHostMessage =
   | { type: 'probe'; title?: string; snippet?: string }
   | { type: 'vrf'; id: string; vrf?: string | null; error?: string }
   | {
-    type: 'api';
-    id: string;
-    status?: number;
-    data?: unknown;
-    error?: string;
-    vrfAttached?: boolean;
-    vrfLength?: number;
-    protected?: boolean;
-  };
+      type: 'api';
+      id: string;
+      status?: number;
+      data?: unknown;
+      error?: string;
+      errorCode?: string;
+      adapterFailure?: boolean;
+      adapterAttempts?: number;
+      retryAfter?: string;
+      apiVersion?: number;
+      vrfAttached?: boolean;
+      vrfLength?: number;
+      protected?: boolean;
+    };
 
 export interface MangaFireVrfHostHandles {
   reload?: (options?: { force?: boolean }) => void;
@@ -56,6 +71,7 @@ export interface MangaFireHostFetchOptions {
 
 const REQUEST_TIMEOUT_MS = 20000;
 const HOST_RELOAD_AFTER_MS = 10000;
+export const MANGA_FIRE_ADAPTER_RECOVERY_COOLDOWN_MS = 60000;
 export const MANGA_FIRE_VRF_CHALLENGE_WAIT_MS = 180000;
 
 export interface MangaFireVrfHostUiState {
@@ -87,24 +103,27 @@ export function shouldProxyMangaFireApi(): boolean {
 function createHttpError(
   status: number,
   data: unknown,
-  message?: string
-): Error & { response: { status: number; data: unknown } } {
-  const error = new Error(
-    message || `Request failed with status code ${status}`
-  ) as Error & { response: { status: number; data: unknown } };
-  error.response = { status, data };
-  return error;
+  message?: string,
+  retryAfter?: string
+) {
+  return Object.assign(
+    new Error(message || `Request failed with status code ${status}`),
+    {
+      response: {
+        status,
+        data,
+        ...(retryAfter ? { headers: { 'retry-after': retryAfter } } : {}),
+      },
+    }
+  );
 }
 
 function isCloudflareChallenge(data: unknown): boolean {
   if (typeof data !== 'string') {
     return false;
   }
-  return (
-    data.includes('Just a moment') ||
-    data.includes('cf-mitigated') ||
-    data.includes('cf-browser-verification') ||
-    data.includes('challenge-platform')
+  return /just a moment|cf-mitigated|cf-browser-verification|challenge-platform/i.test(
+    data
   );
 }
 
@@ -116,326 +135,7 @@ function isCloudflareChallengeError(error: unknown): boolean {
   return message.includes('Cloudflare verification detected');
 }
 
-/**
- * Capability-based MangaFire protection discovery.
- *
- * Does NOT hard-code module names (those rotate: vmz_*, vmO_*, …).
- * Instead it:
- *  1. Prefers known stable globals (getProtectionToken / extendClient)
- *  2. Scans every own enumerable window value for a protection-shaped object
- *  3. Scores candidates by method signatures (extendClient, getProtectionToken,
- *     shouldProtect, canonicalQuery, …)
- *  4. Behavior-probes extendClient: wires a mock axios and checks whether the
- *     interceptor injects a long string param (vrf/token/or any new name)
- *  5. Continuously re-scans until ready (modules often load after DOMContentLoaded)
- */
-export const VRF_PROTECTION_HELPERS_JS = `
-  var PROTECTION_METHOD_HINTS = [
-    'getProtectionToken',
-    'extendClient',
-    'shouldProtect',
-    'canonicalQuery',
-    'relativePath',
-    'isTrustedEnvironment',
-    'createStorage',
-    'dynamicEncrypt',
-    'PROTECTED_PATTERNS'
-  ];
-
-  var AUTH_PARAM_HINTS = ['vrf', 'token', 't', 'sig', 'sign', 'auth', 'key'];
-
-  // Title endpoints mint ~15-char tokens; chapters are longer. 16+ rejected
-  // valid One Piece /titles/{id} tokens and produced 403 Missing token.
-  var MIN_AUTH_TOKEN_LENGTH = 12;
-
-  function looksLikeAuthToken(value) {
-    return typeof value === 'string' && value.length >= MIN_AUTH_TOKEN_LENGTH;
-  }
-
-  function extractAuthToken(params, baseline) {
-    if (!params || typeof params !== 'object') return null;
-    baseline = baseline || {};
-    var preferred = AUTH_PARAM_HINTS;
-    var i, key, value;
-
-    for (i = 0; i < preferred.length; i++) {
-      key = preferred[i];
-      value = params[key];
-      if (looksLikeAuthToken(value) && baseline[key] !== value) {
-        return value;
-      }
-    }
-
-    for (key in params) {
-      if (!Object.prototype.hasOwnProperty.call(params, key)) continue;
-      if (Object.prototype.hasOwnProperty.call(baseline, key) && baseline[key] === params[key]) {
-        continue;
-      }
-      value = params[key];
-      if (looksLikeAuthToken(value)) {
-        return value;
-      }
-    }
-    return null;
-  }
-
-  function extractTokenFromResult(result) {
-    if (looksLikeAuthToken(result)) return result;
-    if (!result || typeof result !== 'object') return null;
-    if (looksLikeAuthToken(result.vrf)) return result.vrf;
-    if (looksLikeAuthToken(result.token)) return result.token;
-    if (result.params) return extractAuthToken(result.params, {});
-    return null;
-  }
-
-  function scoreProtectionCandidate(candidate) {
-    if (!candidate || (typeof candidate !== 'object' && typeof candidate !== 'function')) {
-      return 0;
-    }
-    var score = 0;
-    for (var i = 0; i < PROTECTION_METHOD_HINTS.length; i++) {
-      var name = PROTECTION_METHOD_HINTS[i];
-      var value = candidate[name];
-      if (typeof value === 'function') score += 3;
-      else if (value != null) score += 1;
-    }
-    if (typeof candidate.extendClient === 'function') score += 4;
-    if (typeof candidate.getProtectionToken === 'function') score += 5;
-    return score;
-  }
-
-  function collectProtectionCandidates() {
-    var seen = [];
-    var results = [];
-
-    function consider(candidate, source) {
-      if (!candidate) return;
-      if (seen.indexOf(candidate) !== -1) return;
-      seen.push(candidate);
-      var score = scoreProtectionCandidate(candidate);
-      if (score < 3) return;
-      results.push({ candidate: candidate, source: source, score: score });
-    }
-
-    consider(window, 'window');
-
-    var keys;
-    try {
-      keys = Object.getOwnPropertyNames(window);
-    } catch (e) {
-      keys = Object.keys(window);
-    }
-
-    for (var i = 0; i < keys.length; i++) {
-      var key = keys[i];
-      var value;
-      try {
-        value = window[key];
-      } catch (err) {
-        continue;
-      }
-      consider(value, key);
-      if (value && typeof value === 'object') {
-        try {
-          if (typeof value.extendClient === 'function' || typeof value.getProtectionToken === 'function') {
-            consider(value, key);
-          }
-        } catch (ignore) {}
-      }
-    }
-
-    results.sort(function(a, b) { return b.score - a.score; });
-    return results;
-  }
-
-  function findProtectionModule() {
-    if (window.__manganessProtectionModule) {
-      return window.__manganessProtectionModule;
-    }
-
-    var ranked = collectProtectionCandidates();
-    if (!ranked.length) return null;
-
-    // Prefer highest score; window itself only if it actually has the APIs.
-    for (var i = 0; i < ranked.length; i++) {
-      var entry = ranked[i];
-      if (
-        typeof entry.candidate.getProtectionToken === 'function' ||
-        typeof entry.candidate.extendClient === 'function'
-      ) {
-        window.__manganessProtectionModule = entry.candidate;
-        window.__manganessProtectionSource = entry.source;
-        return entry.candidate;
-      }
-    }
-    return null;
-  }
-
-  function clearProtectionCache() {
-    window.__manganessProtectionModule = null;
-    window.__manganessProtectionSource = null;
-    window.__manganessVrfInterceptor = null;
-  }
-
-  function isProtectionReady() {
-    return !!findProtectionModule();
-  }
-
-  function ensureInterceptor(vmz) {
-    if (typeof window.__manganessVrfInterceptor === 'function') {
-      return window.__manganessVrfInterceptor;
-    }
-    if (typeof vmz.extendClient !== 'function') {
-      return null;
-    }
-    var mockAxios = {
-      interceptors: {
-        request: {
-          use: function(fn) { window.__manganessVrfInterceptor = fn; }
-        },
-        response: { use: function() {} }
-      }
-    };
-    try {
-      vmz.extendClient(mockAxios);
-    } catch (e) {
-      return null;
-    }
-    return typeof window.__manganessVrfInterceptor === 'function'
-      ? window.__manganessVrfInterceptor
-      : null;
-  }
-
-  function generateProtectionToken(path, params) {
-    clearProtectionCache();
-    var vmz = findProtectionModule();
-    if (!vmz) {
-      return Promise.reject(new Error('Protection module not loaded'));
-    }
-
-    try { if (typeof vmz.init === 'function') vmz.init(); } catch (e) {}
-
-    var baseline = Object.assign({}, params || {});
-
-    if (typeof vmz.getProtectionToken === 'function') {
-      return Promise.resolve(vmz.getProtectionToken(path, Object.assign({}, baseline)))
-        .then(function(token) {
-          var extracted = extractTokenFromResult(token);
-          if (extracted) return extracted;
-          throw new Error('Protection token empty');
-        })
-        .catch(function(err) {
-          // Fall through to interceptor path on soft failure.
-          if (typeof vmz.extendClient !== 'function') {
-            return Promise.reject(err);
-          }
-          return generateViaInterceptor(vmz, path, baseline);
-        });
-    }
-
-    return generateViaInterceptor(vmz, path, baseline);
-  }
-
-  function generateViaInterceptor(vmz, path, baseline) {
-    var interceptor = ensureInterceptor(vmz);
-    if (!interceptor) {
-      return Promise.reject(new Error('Protection interceptor unavailable'));
-    }
-
-    var cfg = {
-      url: path,
-      method: 'get',
-      params: Object.assign({}, baseline),
-      headers: {}
-    };
-
-    return Promise.resolve(interceptor(cfg)).then(function(out) {
-      var result = out || cfg;
-      var token = extractAuthToken(result.params, baseline);
-      if (!token && result.headers) {
-        // Some builds may place auth in headers instead of query params.
-        for (var headerName in result.headers) {
-          if (!Object.prototype.hasOwnProperty.call(result.headers, headerName)) continue;
-          var headerValue = result.headers[headerName];
-          if (looksLikeAuthToken(headerValue)) {
-            token = headerValue;
-            break;
-          }
-        }
-      }
-      if (!token) {
-        throw new Error('Protection interceptor produced no auth token');
-      }
-      return token;
-    });
-  }
-
-  function appendCanonicalParams(usp, params) {
-    if (!params || typeof params !== 'object') return;
-    Object.keys(params).forEach(function(key) {
-      var value = params[key];
-      if (value == null) return;
-      if (Array.isArray(value)) {
-        value.forEach(function(item, index) {
-          usp.append(key + '[' + index + ']', String(item));
-        });
-        return;
-      }
-      if (typeof value === 'object') {
-        Object.keys(value).forEach(function(child) {
-          if (value[child] == null) return;
-          usp.append(key + '[' + child + ']', String(value[child]));
-        });
-        return;
-      }
-      usp.append(key, String(value));
-    });
-  }
-
-  function isMissingProtectionTokenError(error) {
-    var message = String(error && error.message ? error.message : error || '');
-    return (
-      message.indexOf('produced no auth token') !== -1 ||
-      message.indexOf('Protection token empty') !== -1
-    );
-  }
-
-  function fetchProtectedJson(path, params) {
-    var queryParams = Object.assign({}, params || {});
-    // Always mint a VRF. MangaFire's shouldProtect() misses routes (title
-    // details, some /top-titles calls) and a missing token is 403.
-    return generateProtectionToken(path, queryParams).catch(function(error) {
-      if (isMissingProtectionTokenError(error)) return null;
-      throw error;
-    }).then(function(vrf) {
-      var usp = new URLSearchParams();
-      appendCanonicalParams(usp, queryParams);
-      if (vrf) usp.append('vrf', String(vrf));
-      var qs = usp.toString();
-      var url = '/api' + path + (qs ? '?' + qs : '');
-      return fetch(url, {
-        credentials: 'include',
-        headers: {
-          Accept: 'application/json, text/plain, */*',
-          'X-Requested-With': 'XMLHttpRequest'
-        }
-      }).then(function(response) {
-        return response.text().then(function(text) {
-          var data = text;
-          try { data = JSON.parse(text); } catch (e) {}
-          return {
-            status: response.status,
-            data: data,
-            vrfAttached: !!vrf,
-            vrfLength: vrf ? String(vrf).length : 0,
-            protected: true
-          };
-        });
-      });
-    });
-  }
-`;
-
+export { VRF_PROTECTION_HELPERS_JS } from '@/services/mangaFireProtectionScript';
 function isOriginDownHttpStatus(status?: number): boolean {
   return status != null && status >= 500;
 }
@@ -450,7 +150,8 @@ class MangaFireVrfBridge {
   private ready = false;
   private hostAttached = false;
   private webViewInject: ((script: string) => void) | null = null;
-  private webViewReload: ((options?: { force?: boolean }) => void) | null = null;
+  private webViewReload: ((options?: { force?: boolean }) => void) | null =
+    null;
   private reloadTimer: ReturnType<typeof setTimeout> | null = null;
   private challengeSeen = false;
   private challengeDismissed = false;
@@ -466,6 +167,10 @@ class MangaFireVrfBridge {
     timeoutId: ReturnType<typeof setTimeout>;
   }> = [];
   private challengeRecovery: Promise<void> | null = null;
+  private adapterRecovery: Promise<void> | null = null;
+  private adapterGeneration = 0;
+  private lastAdapterRecoveryAt: number | null = null;
+  private awaitingAdapterLoad = false;
 
   attachHost(
     injectJavaScript: (script: string) => void,
@@ -487,6 +192,10 @@ class MangaFireVrfBridge {
     this.lastHostEvent = null;
     this.originDownStatus = null;
     this.challengeRecovery = null;
+    this.adapterRecovery = null;
+    this.adapterGeneration += 1;
+    this.lastAdapterRecoveryAt = null;
+    this.awaitingAdapterLoad = false;
     this.clearReloadTimer();
     this.notifyHostUi();
     this.rejectAllPending(new Error('MangaFire VRF host detached'));
@@ -537,6 +246,9 @@ class MangaFireVrfBridge {
       .filter(Boolean)
       .join(' ');
     this.lastHostEvent = details;
+    if (event.type === 'loadEnd') {
+      this.awaitingAdapterLoad = false;
+    }
 
     if (event.type === 'terminated') {
       this.ready = false;
@@ -568,7 +280,12 @@ class MangaFireVrfBridge {
   }
 
   private markOriginDown(status: number) {
-    if (this.originDownStatus === status && !this.readyWaiters.length && !this.pending.length && !this.pendingApi.length) {
+    if (
+      this.originDownStatus === status &&
+      !this.readyWaiters.length &&
+      !this.pending.length &&
+      !this.pendingApi.length
+    ) {
       return;
     }
     this.originDownStatus = status;
@@ -587,6 +304,8 @@ class MangaFireVrfBridge {
   }
 
   markReady() {
+    // Ignore a queued ready message from the old document during a repair reload.
+    if (this.awaitingAdapterLoad) return;
     this.ready = true;
     this.originDownStatus = null;
     this.clearReloadTimer();
@@ -597,12 +316,16 @@ class MangaFireVrfBridge {
   handleMessage(rawMessage: string) {
     let message: VrfHostMessage;
     try {
-      message = JSON.parse(rawMessage) as VrfHostMessage;
+      const parsed: unknown = JSON.parse(rawMessage);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+        return;
+      message = parsed as VrfHostMessage;
     } catch {
       return;
     }
 
     if (message.type === 'ready') {
+      if (this.awaitingAdapterLoad) return;
       this.challengeSeen = false;
       this.challengeDismissed = false;
       this.clearReloadTimer();
@@ -621,15 +344,21 @@ class MangaFireVrfBridge {
     }
 
     if (message.type === 'probe') {
-      const downStatus = originDownStatusFromTitle(message.title);
+      const downStatus = originDownStatusFromTitle(
+        typeof message.title === 'string' ? message.title : undefined
+      );
       if (downStatus != null) {
         this.markOriginDown(downStatus);
         return;
       }
-      logger().warn('Network', 'MangaFire VRF host still waiting for protection module', {
-        title: message.title,
-        snippet: message.snippet,
-      });
+      logger().warn(
+        'Network',
+        'MangaFire VRF host still waiting for protection module',
+        {
+          title: message.title,
+          snippet: message.snippet,
+        }
+      );
       return;
     }
 
@@ -679,11 +408,18 @@ class MangaFireVrfBridge {
     }
 
     let recoveries = 0;
+    let adapterRecoveries = 0;
     while (true) {
       await this.waitUntilReady();
+      const generation = this.adapterGeneration;
       try {
         return await this.performHostFetch<T>(path, params, options);
       } catch (error) {
+        if (isMangaFireAdapterError(error) && adapterRecoveries < 1) {
+          adapterRecoveries += 1;
+          await this.beginAdapterRecovery(generation);
+          continue;
+        }
         if (
           !isCloudflareChallengeError(error) ||
           recoveries >= 2 ||
@@ -746,13 +482,18 @@ class MangaFireVrfBridge {
         var requestId = ${JSON.stringify(id)};
         var path = ${JSON.stringify(path)};
         var params = ${JSON.stringify(params ?? {})};
-        fetchProtectedJson(path, params)
+        var v2Request = ${JSON.stringify(mapMangaFireV2Request(path, params))};
+        fetchProtectedJson(path, params, v2Request)
           .then(function(result) {
             window.ReactNativeWebView.postMessage(JSON.stringify({
               type: 'api',
               id: requestId,
               status: result.status,
               data: result.data,
+              apiVersion: result.apiVersion,
+              adapterFailure: result.adapterFailure,
+              adapterAttempts: result.adapterAttempts,
+              retryAfter: result.retryAfter,
               vrfAttached: !!result.vrfAttached,
               vrfLength: result.vrfLength || 0,
               protected: result.protected
@@ -762,7 +503,8 @@ class MangaFireVrfBridge {
             window.ReactNativeWebView.postMessage(JSON.stringify({
               type: 'api',
               id: requestId,
-              error: String(err && err.message ? err.message : err)
+              error: String(err && err.message ? err.message : err),
+              errorCode: err && err.code
             }));
           });
         return true;
@@ -902,9 +644,52 @@ class MangaFireVrfBridge {
     return this.challengeRecovery;
   }
 
-  private resolveApiRequest(
-    message: Extract<VrfHostMessage, { type: 'api' }>
-  ) {
+  /** One shared reload per minute, never one reload per failed concurrent read. */
+  private beginAdapterRecovery(generation: number): Promise<void> {
+    if (this.adapterRecovery) return this.adapterRecovery;
+    if (
+      !this.hostAttached ||
+      !this.webViewReload ||
+      this.challengeSeen ||
+      this.originDownStatus != null
+    ) {
+      return Promise.reject(new MangaFireAdapterError('recovery unavailable'));
+    }
+    if (generation !== this.adapterGeneration) return this.waitUntilReady();
+    const now = Date.now();
+    if (
+      this.lastAdapterRecoveryAt != null &&
+      now - this.lastAdapterRecoveryAt < MANGA_FIRE_ADAPTER_RECOVERY_COOLDOWN_MS
+    ) {
+      return Promise.reject(
+        new MangaFireAdapterError('automatic recovery paused')
+      );
+    }
+    this.lastAdapterRecoveryAt = now;
+    this.adapterGeneration += 1;
+    this.ready = false;
+    this.awaitingAdapterLoad = true;
+    this.rejectAllPending(new MangaFireAdapterError('host refreshing'));
+    const recovery = this.waitUntilReady().finally(() => {
+      if (this.adapterRecovery === recovery) this.adapterRecovery = null;
+    });
+    this.adapterRecovery = recovery;
+    this.clearReloadTimer();
+    this.notifyHostUi();
+    logger().warn(
+      'Network',
+      'Refreshing MangaFire adapter after protocol mismatch'
+    );
+    try {
+      this.webViewReload();
+    } catch {
+      this.awaitingAdapterLoad = false;
+      this.rejectAllPending(new MangaFireAdapterError('host refresh failed'));
+    }
+    return recovery;
+  }
+
+  private resolveApiRequest(message: Extract<VrfHostMessage, { type: 'api' }>) {
     if (!message.id) {
       return;
     }
@@ -923,11 +708,15 @@ class MangaFireVrfBridge {
     clearTimeout(request.timeoutId);
 
     if (message.error) {
-      request.reject(new Error(message.error));
+      request.reject(
+        message.errorCode === MANGA_FIRE_ADAPTER_ERROR
+          ? new MangaFireAdapterError('signing or decoding')
+          : new Error(message.error)
+      );
       return;
     }
 
-    const status = message.status ?? 0;
+    const status = typeof message.status === 'number' ? message.status : 0;
     const data = message.data;
 
     if (isCloudflareChallenge(data)) {
@@ -938,6 +727,11 @@ class MangaFireVrfBridge {
       request.reject(
         createHttpError(status || 403, data, 'Cloudflare verification detected')
       );
+      return;
+    }
+
+    if (message.adapterFailure === true) {
+      request.reject(new MangaFireAdapterError('supported adapters exhausted'));
       return;
     }
 
@@ -956,11 +750,41 @@ class MangaFireVrfBridge {
         protected: message.protected ?? null,
         ...(body ? { body } : {}),
       });
-      request.reject(createHttpError(status, data));
+      request.reject(
+        createHttpError(
+          status,
+          data,
+          undefined,
+          typeof message.retryAfter === 'string'
+            ? message.retryAfter
+            : undefined
+        )
+      );
       return;
     }
 
-    request.resolve({ status, data });
+    try {
+      const normalized =
+        (message.apiVersion === 1 || message.apiVersion === 2) &&
+        status >= 200 &&
+        status < 300
+          ? normalizeMangaFireV2Response(request.path, data)
+          : data;
+      if (
+        typeof message.adapterAttempts === 'number' &&
+        message.adapterAttempts > 1
+      ) {
+        logger().info('Network', 'MangaFire adapter recovered automatically', {
+          apiVersion: message.apiVersion,
+          attempts: Math.min(message.adapterAttempts, 4),
+        });
+      }
+      request.resolve({ status, data: normalized });
+    } catch (error) {
+      request.reject(
+        error instanceof Error ? error : new MangaFireAdapterError()
+      );
+    }
   }
 
   async getVrfToken(
@@ -1015,15 +839,20 @@ class MangaFireVrfBridge {
     this.scheduleHostReloadIfNeeded();
 
     await new Promise<void>((resolve, reject) => {
-      const timeoutId = setTimeout(() => {
-        const index = this.readyWaiters.findIndex(
-          (waiter) => waiter.timeoutId === timeoutId
-        );
-        if (index !== -1) {
-          this.readyWaiters.splice(index, 1);
-        }
-        reject(new Error(this.buildReadyTimeoutMessage()));
-      }, this.challengeSeen ? MANGA_FIRE_VRF_CHALLENGE_WAIT_MS : REQUEST_TIMEOUT_MS);
+      const timeoutId = setTimeout(
+        () => {
+          const index = this.readyWaiters.findIndex(
+            (waiter) => waiter.timeoutId === timeoutId
+          );
+          if (index !== -1) {
+            this.readyWaiters.splice(index, 1);
+          }
+          reject(new Error(this.buildReadyTimeoutMessage()));
+        },
+        this.challengeSeen
+          ? MANGA_FIRE_VRF_CHALLENGE_WAIT_MS
+          : REQUEST_TIMEOUT_MS
+      );
 
       this.readyWaiters.push({ resolve, reject, timeoutId });
     });
@@ -1063,6 +892,10 @@ class MangaFireVrfBridge {
       this.ready ||
       this.challengeSeen ||
       this.originDownStatus != null ||
+      this.adapterRecovery ||
+      (this.lastAdapterRecoveryAt != null &&
+        Date.now() - this.lastAdapterRecoveryAt <
+          MANGA_FIRE_ADAPTER_RECOVERY_COOLDOWN_MS) ||
       this.reloadTimer ||
       !this.webViewReload
     ) {
@@ -1074,9 +907,13 @@ class MangaFireVrfBridge {
       if (this.ready || this.challengeSeen) {
         return;
       }
-      logger().warn('Service', 'MangaFire VRF host still not ready, reloading WebView', {
-        lastHostEvent: this.lastHostEvent,
-      });
+      logger().warn(
+        'Service',
+        'MangaFire VRF host still not ready, reloading WebView',
+        {
+          lastHostEvent: this.lastHostEvent,
+        }
+      );
       this.webViewReload?.();
     }, HOST_RELOAD_AFTER_MS);
   }
@@ -1204,10 +1041,25 @@ export function buildVrfScript(): string {
   return `
     (function() {
       ${VRF_PROTECTION_HELPERS_JS}
+      // onLoadEnd and injectedJavaScript can both run in one document. Retire
+      // the previous probe so DOM mutations never multiply polling loops.
+      var previous = window.__manganessReadinessProbeV1;
+      if (previous && typeof previous.cancel === 'function') previous.cancel();
       var notified = false;
       var challengeNotified = false;
       var probeNotified = false;
       var startedAt = Date.now();
+      var timer = null;
+      var observer = null;
+      var stopped = false;
+
+      function cancel() {
+        stopped = true;
+        if (timer != null) clearTimeout(timer);
+        timer = null;
+        if (observer) { try { observer.disconnect(); } catch (e) {} }
+      }
+      window.__manganessReadinessProbeV1 = { cancel: cancel };
 
       function pageSnippet() {
         try {
@@ -1255,26 +1107,35 @@ export function buildVrfScript(): string {
       }
 
       function notifyReady() {
-        if (notified) return;
+        if (notified || stopped) return;
+        if (timer != null) clearTimeout(timer);
+        timer = null;
         notifyChallenge();
         notifyProbe();
-        if (isProtectionReady()) {
+        if (!looksLikeChallenge() && isProtectionReady()) {
           notified = true;
+          cancel();
           window.ReactNativeWebView.postMessage(JSON.stringify({
             type: 'ready',
             discovery: window.__manganessProtectionSource || 'unknown'
           }));
           return;
         }
-        setTimeout(notifyReady, 100);
+        if (Date.now() - startedAt >= (challengeNotified ? MANGA_FIRE_CHALLENGE_WAIT : 30000)) {
+          cancel();
+          return;
+        }
+        timer = setTimeout(notifyReady, 250);
       }
+      var MANGA_FIRE_CHALLENGE_WAIT = ${MANGA_FIRE_VRF_CHALLENGE_WAIT_MS};
       notifyReady();
       // Modules often arrive after the initial document load (ESM/polyfill).
       try {
-        if (typeof MutationObserver === 'function' && document.documentElement) {
-          var observer = new MutationObserver(function() { notifyReady(); });
+        if (!stopped && typeof MutationObserver === 'function' && document.documentElement) {
+          observer = new MutationObserver(function() {
+            if (timer == null) notifyReady();
+          });
           observer.observe(document.documentElement, { childList: true, subtree: true });
-          setTimeout(function() { try { observer.disconnect(); } catch (e) {} }, 30000);
         }
       } catch (e) {}
       true;
