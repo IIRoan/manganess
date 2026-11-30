@@ -49,9 +49,9 @@ describe('mangaFireVrfBridge', () => {
   });
 
   it('returns a test vrf token for protected endpoints in Jest', async () => {
-    await expect(
-      appendVrfParams('/titles/ro8ro')
-    ).resolves.toEqual({ vrf: 'test-vrf-token' });
+    await expect(appendVrfParams('/titles/ro8ro')).resolves.toEqual({
+      vrf: 'test-vrf-token',
+    });
   });
 
   it('builds the readiness probe script with capability-based discovery', () => {
@@ -72,8 +72,12 @@ describe('mangaFireVrfBridge', () => {
     expect(VRF_PROTECTION_HELPERS_JS).toContain('Object.getOwnPropertyNames');
     expect(VRF_PROTECTION_HELPERS_JS).toContain('extendClient');
     expect(VRF_PROTECTION_HELPERS_JS).toContain('fetchProtectedJson');
-    expect(VRF_PROTECTION_HELPERS_JS).toContain('generateProtectionToken(path, queryParams)');
-    expect(VRF_PROTECTION_HELPERS_JS).not.toContain('protect = !!vmz.shouldProtect');
+    expect(VRF_PROTECTION_HELPERS_JS).toContain(
+      'generateProtectionConfig(vmz, path, params)'
+    );
+    expect(VRF_PROTECTION_HELPERS_JS).not.toContain(
+      'protect = !!vmz.shouldProtect'
+    );
     expect(VRF_PROTECTION_HELPERS_JS).toContain('MIN_AUTH_TOKEN_LENGTH');
     expect(VRF_PROTECTION_HELPERS_JS).toMatch(/MIN_AUTH_TOKEN_LENGTH = 12/);
     expect(VRF_PROTECTION_HELPERS_JS).not.toContain('value.length >= 16');
@@ -91,7 +95,9 @@ describe('mangaFireVrfBridge', () => {
   });
 
   it('logs vrf acquisition failures', () => {
-    expect(() => logVrfFailure('/titles/ro8ro', new Error('boom'))).not.toThrow();
+    expect(() =>
+      logVrfFailure('/titles/ro8ro', new Error('boom'))
+    ).not.toThrow();
   });
 
   it('ignores invalid host messages', () => {
@@ -183,7 +189,7 @@ describe('mangaFireVrfBridge', () => {
 
   it('rejects pending requests when the host detaches', async () => {
     setMangaFireVrfBridgeProductionModeForTests();
-    mangaFireVrfBridge.attachHost(() => { });
+    mangaFireVrfBridge.attachHost(() => {});
     mangaFireVrfBridge.markReady();
 
     const vrfPromise = appendVrfParams('/titles/example');
@@ -240,7 +246,7 @@ describe('mangaFireVrfBridge', () => {
 
   it('rejects when the injection handle is unavailable at request time', async () => {
     setMangaFireVrfBridgeProductionModeForTests();
-    mangaFireVrfBridge.attachHost(() => { });
+    mangaFireVrfBridge.attachHost(() => {});
     mangaFireVrfBridge.markReady();
     (
       mangaFireVrfBridge as unknown as {
@@ -257,7 +263,7 @@ describe('mangaFireVrfBridge', () => {
     jest.useFakeTimers();
     setMangaFireVrfBridgeProductionModeForTests();
     const reload = jest.fn();
-    mangaFireVrfBridge.attachHost(() => { }, { reload });
+    mangaFireVrfBridge.attachHost(() => {}, { reload });
 
     const vrfPromise = appendVrfParams('/titles/example');
     await act(async () => {
@@ -273,7 +279,7 @@ describe('mangaFireVrfBridge', () => {
   it('includes challenge state in the ready timeout', async () => {
     jest.useFakeTimers();
     setMangaFireVrfBridgeProductionModeForTests();
-    mangaFireVrfBridge.attachHost(() => { });
+    mangaFireVrfBridge.attachHost(() => {});
 
     const vrfPromise = appendVrfParams('/titles/example');
     await act(async () => {
@@ -378,7 +384,7 @@ describe('mangaFireVrfBridge', () => {
 
   it('rejects in-flight waiters when the security check is dismissed', async () => {
     setMangaFireVrfBridgeProductionModeForTests();
-    mangaFireVrfBridge.attachHost(() => { });
+    mangaFireVrfBridge.attachHost(() => {});
 
     const vrfPromise = appendVrfParams('/titles/example');
     await flushPromises();
@@ -395,7 +401,7 @@ describe('mangaFireVrfBridge', () => {
 
   it('re-shows the security check and keeps the challenge timeout after dismiss', async () => {
     setMangaFireVrfBridgeProductionModeForTests();
-    mangaFireVrfBridge.attachHost(() => { });
+    mangaFireVrfBridge.attachHost(() => {});
     const listener = jest.fn();
     mangaFireVrfBridge.subscribeHostUi(listener);
 
@@ -438,7 +444,7 @@ describe('mangaFireVrfBridge', () => {
   it('times out when the protection module never becomes ready', async () => {
     jest.useFakeTimers();
     setMangaFireVrfBridgeProductionModeForTests();
-    mangaFireVrfBridge.attachHost(() => { });
+    mangaFireVrfBridge.attachHost(() => {});
 
     const vrfPromise = appendVrfParams('/titles/example');
     const expectation = expect(vrfPromise).rejects.toThrow(
@@ -483,7 +489,7 @@ describe('mangaFireVrfBridge', () => {
 
   it('rejects ready waiters when the host detaches before becoming ready', async () => {
     setMangaFireVrfBridgeProductionModeForTests();
-    mangaFireVrfBridge.attachHost(() => { });
+    mangaFireVrfBridge.attachHost(() => {});
 
     const vrfPromise = appendVrfParams('/titles/example');
     await flushPromises();
@@ -495,7 +501,7 @@ describe('mangaFireVrfBridge', () => {
   it('times out when vrf generation never responds', async () => {
     jest.useFakeTimers();
     setMangaFireVrfBridgeProductionModeForTests();
-    mangaFireVrfBridge.attachHost(() => { });
+    mangaFireVrfBridge.attachHost(() => {});
     mangaFireVrfBridge.markReady();
 
     const vrfPromise = appendVrfParams('/titles/example');
@@ -532,7 +538,7 @@ describe('mangaFireVrfBridge', () => {
     await flushPromises();
 
     expect(injectedScripts[0]).toContain('fetchProtectedJson');
-    expect(injectedScripts[0]).toContain('isMissingProtectionTokenError');
+    expect(injectedScripts[0]).toContain('tokenRejected');
     expect(injectedScripts[0]).toContain('/titles');
 
     const requestId = extractRequestId(injectedScripts[0] ?? '');
@@ -548,6 +554,29 @@ describe('mangaFireVrfBridge', () => {
     await expect(fetchPromise).resolves.toEqual({
       status: 200,
       data: { items: ['ok'] },
+    });
+  });
+
+  it('normalizes v2 responses before returning them to existing API callers', async () => {
+    setMangaFireVrfBridgeProductionModeForTests();
+    mangaFireVrfBridge.attachHost((script) => {
+      expect(script).toContain('"path":"/titles/top"');
+      mangaFireVrfBridge.handleMessage(
+        JSON.stringify({
+          type: 'api',
+          id: extractRequestId(script),
+          apiVersion: 2,
+          status: 200,
+          data: { data: [{ id: 'ro8ro', title: 'Test', latest_chapter: 172 }] },
+        })
+      );
+    });
+    mangaFireVrfBridge.markReady();
+    await expect(
+      mangaFireVrfBridge.fetchJson('/top-titles', { type: 'trending' })
+    ).resolves.toMatchObject({
+      status: 200,
+      data: { items: [{ hid: 'ro8ro', title: 'Test', latestChapter: 172 }] },
     });
   });
 
@@ -589,9 +618,12 @@ describe('mangaFireVrfBridge', () => {
     const injectedScripts: string[] = [];
     const reload = jest.fn();
     const listener = jest.fn();
-    mangaFireVrfBridge.attachHost((script) => {
-      injectedScripts.push(script);
-    }, { reload });
+    mangaFireVrfBridge.attachHost(
+      (script) => {
+        injectedScripts.push(script);
+      },
+      { reload }
+    );
     mangaFireVrfBridge.subscribeHostUi(listener);
     mangaFireVrfBridge.markReady();
     listener.mockClear();
@@ -642,7 +674,7 @@ describe('mangaFireVrfBridge', () => {
   it('fails fast on Cloudflare origin 522 instead of waiting for VRF', async () => {
     setMangaFireVrfBridgeProductionModeForTests();
     const listener = jest.fn();
-    mangaFireVrfBridge.attachHost(() => { });
+    mangaFireVrfBridge.attachHost(() => {});
     mangaFireVrfBridge.subscribeHostUi(listener);
 
     const vrfPromise = appendVrfParams('/top-titles', { type: 'trending' });
@@ -681,7 +713,7 @@ describe('mangaFireVrfBridge', () => {
 
   it('marks origin down from a 522 error-page probe title', async () => {
     setMangaFireVrfBridgeProductionModeForTests();
-    mangaFireVrfBridge.attachHost(() => { });
+    mangaFireVrfBridge.attachHost(() => {});
     const listener = jest.fn();
     mangaFireVrfBridge.subscribeHostUi(listener);
     listener.mockClear();
