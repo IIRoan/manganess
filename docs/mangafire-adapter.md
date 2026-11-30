@@ -58,7 +58,8 @@ and one actual reader image.
 Failures send a Discord message with the Actions log link, using the repository
 secret `MANGAFIRE_DISCORD_WEBHOOK_URL`. A separate notification job keeps the
 secret away from the browser runner and can alert even if the smoke job times out.
-The URL is never stored in source. Successes do not send notifications. Alerts can also indicate a
+The URL is never stored in source. Only failed default-branch runs send alerts;
+successes and development-branch test runs do not. Alerts can also indicate a
 runner/setup problem or Cloudflare blocking the runner, not necessarily a global
 site outage; the failed stage is recorded in the logs.
 

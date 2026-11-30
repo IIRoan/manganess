@@ -35,19 +35,22 @@ async function main() {
   });
   try {
     const page = await browser.newPage();
-    await page.addInitScript(`${VRF_PROTECTION_HELPERS_JS}
+    await page.addInitScript(`(function() {
+      ${VRF_PROTECTION_HELPERS_JS}
       window.__manganessSmoke = { ready: isProtectionReady, fetch: fetchProtectedJson };
-    `);
+    })();`);
     stage = 'MangaFire homepage';
     const response = await page.goto(MANGA_API_URL, {
       waitUntil: 'domcontentloaded',
       timeout: 30000,
     });
-    assert.equal(
-      response?.status(),
-      200,
-      `Homepage HTTP ${response?.status()}`
-    );
+    const status = response?.status();
+    // Like the app's WebView, allow the site's own verification to finish after a 403.
+    assert(status === 200 || status === 403, `Homepage HTTP ${status}`);
+    if (status === 403)
+      console.log(
+        'Homepage HTTP 403; waiting for normal browser verification.'
+      );
     stage =
       'protection module readiness (verification may be blocking the runner)';
     await page.waitForFunction('window.__manganessSmoke.ready()', undefined, {
