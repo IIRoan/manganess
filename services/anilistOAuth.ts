@@ -2,9 +2,10 @@ import * as WebBrowser from 'expo-web-browser';
 import * as Linking from 'expo-linking';
 import Constants from 'expo-constants';
 import { saveAuthData, getAuthData, clearAuthData } from './anilistAuthService';
+import { isDebugEnabled } from '@/constants/env';
 
 const debug = (message: string, data?: any) => {
-  console.log(`[AniList OAuth] ${message}`, data || '');
+  if (isDebugEnabled()) console.log(`[AniList OAuth] ${message}`, data || '');
 };
 
 const ANILIST_CLIENT_ID = '20599';
@@ -36,18 +37,16 @@ export async function loginWithAniList() {
     debug('Redirect URI:', redirectUri);
 
     const result = await WebBrowser.openAuthSessionAsync(authUrl, redirectUri);
-    debug('Auth result:', result);
+    debug('Auth result type:', result.type);
 
     if (result.type === 'success' && result.url) {
       const hashPart = result.url.split('#')[1];
-      debug('URL hash part:', hashPart);
 
       if (!hashPart) {
         throw new Error('No hash fragment in redirect URL');
       }
 
       const params = parseHashParams(hashPart);
-      debug('Parsed params:', params);
 
       if (!params.access_token) {
         throw new Error('No access token in response');

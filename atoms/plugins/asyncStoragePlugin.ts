@@ -32,11 +32,12 @@ export const asyncStoragePlugin = <T = any>(config: PersistenceConfig<T>) => {
   const log = logger();
 
   return (instance: any) => {
+    let disposed = false;
     // Load initial state from AsyncStorage
     const loadInitialState = async () => {
       try {
         const stored = await AsyncStorage.getItem(key);
-        if (stored) {
+        if (stored && !disposed) {
           const parsed = deserialize(stored);
           instance.setState(parsed);
           log.info('Storage', 'Loaded persisted state', { key });
@@ -80,12 +81,15 @@ export const asyncStoragePlugin = <T = any>(config: PersistenceConfig<T>) => {
       });
     } else if (typeof instance.subscribe === 'function') {
       // Store - use 'subscribe' method
-      const unsubscribe = instance.subscribe({
+      const subscription = instance.subscribe({
         effects: ({ newState }: any) => {
           persistState(newState);
         },
       });
-      cleanup = () => unsubscribe();
+      cleanup = () => {
+        if (typeof subscription === 'function') subscription();
+        else subscription.unsubscribe();
+      };
     } else {
       log.error('Storage', 'Invalid instance type for asyncStoragePlugin', {
         key,
@@ -95,6 +99,7 @@ export const asyncStoragePlugin = <T = any>(config: PersistenceConfig<T>) => {
 
     // Cleanup function
     return () => {
+      disposed = true;
       if (timeoutId) clearTimeout(timeoutId);
       if (cleanup) cleanup();
     };

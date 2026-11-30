@@ -540,7 +540,10 @@ class DownloadManagerService implements DownloadManager {
       });
 
       try {
-        await downloadQueueService.pauseDownload(downloadId);
+        await downloadQueueService.updateDownloadState(
+          downloadId,
+          DownloadStatus.PAUSED
+        );
       } catch (error) {
         this.log.error('Service', 'Failed to pause queue item after error', {
           downloadId,
@@ -1821,7 +1824,10 @@ class DownloadManagerService implements DownloadManager {
     }
 
     try {
-      await downloadQueueService.pauseDownload(downloadId);
+      await downloadQueueService.updateDownloadState(
+        downloadId,
+        DownloadStatus.PAUSED
+      );
     } catch (error) {
       this.log.error('Service', 'Failed to pause queue item', {
         downloadId,
@@ -1868,7 +1874,10 @@ class DownloadManagerService implements DownloadManager {
     void this.persistPausedDownloads();
 
     try {
-      await downloadQueueService.resumeDownload(downloadId);
+      await downloadQueueService.updateDownloadState(
+        downloadId,
+        DownloadStatus.DOWNLOADING
+      );
 
       const abortController = await this.initializeActiveDownload(
         downloadId,
@@ -1937,7 +1946,10 @@ class DownloadManagerService implements DownloadManager {
     this.pausedDownloads.delete(downloadId);
     this.downloadContexts.delete(downloadId);
 
-    await downloadQueueService.cancelDownload(downloadId);
+    await downloadQueueService.updateDownloadState(
+      downloadId,
+      DownloadStatus.CANCELLED
+    );
 
     void this.persistPausedDownloads();
 

@@ -1,6 +1,11 @@
 import { atom, injectStore, injectEffect, api } from '@zedux/react';
 import { SettingsAtomState } from '@/types/atoms';
-import { asyncStoragePlugin } from '@/atoms/plugins/asyncStoragePlugin';
+import {
+  readStoredSettings,
+  updateStoredSettings,
+  subscribeToSettings,
+  type StoredSettings,
+} from '@/services/settingsStorage';
 import { logger } from '@/utils/logger';
 
 const DEFAULT_DOWNLOAD_SETTINGS = {
@@ -36,12 +41,12 @@ const DEFAULT_SETTINGS: SettingsAtomState = {
  * Manages all app-wide settings with AsyncStorage persistence and legacy migration.
  *
  * Key behaviors:
- * - Persists to AsyncStorage key `app_settings` with 300ms debounce
+ * - Shares serialized `app_settings` writes with settingsService
  * - Provides default values for any missing fields on load
  * - Migrates legacy `searchLayout` field to `defaultLayout` automatically
  * - `updateSettings` merges partial updates, deep-merging `downloadSettings`
  *
- * Dependencies: asyncStoragePlugin
+ * Dependencies: settingsStorage
  * Persistence: AsyncStorage key `app_settings`
  *
  * @see hooks/useSettings.ts for React hook access
@@ -51,80 +56,66 @@ const DEFAULT_SETTINGS: SettingsAtomState = {
 export const settingsAtom = atom('settings', () => {
   const store = injectStore<SettingsAtomState>(DEFAULT_SETTINGS);
 
-  // Use asyncStoragePlugin for persistence
+  const normalize = (parsed: StoredSettings): SettingsAtomState => ({
+    ...DEFAULT_SETTINGS,
+    ...parsed,
+    defaultLayout: parsed.defaultLayout || parsed.searchLayout || 'list',
+    downloadSettings: {
+      ...DEFAULT_DOWNLOAD_SETTINGS,
+      ...parsed.downloadSettings,
+    },
+  });
+
   injectEffect(() => {
-    const plugin = asyncStoragePlugin({
-      key: 'app_settings',
-      debounceMs: 300,
-      serialize: (value: SettingsAtomState) => {
-        // Apply defaults for missing fields before serializing
-        const settingsWithDefaults = {
-          ...DEFAULT_SETTINGS,
-          ...value,
-          downloadSettings: {
-            ...DEFAULT_DOWNLOAD_SETTINGS,
-            ...(value.downloadSettings || {}),
-          },
-        };
-
-        // Handle legacy migration: searchLayout → defaultLayout
-        const serialized: any = { ...settingsWithDefaults };
-        if ('searchLayout' in serialized && !serialized.defaultLayout) {
-          serialized.defaultLayout = serialized.searchLayout;
-          delete serialized.searchLayout;
-        }
-
-        return JSON.stringify(serialized);
-      },
-      deserialize: (value: string) => {
-        try {
-          const parsed = JSON.parse(value);
-
-          // Apply defaults for missing fields
-          const settings: SettingsAtomState = {
-            ...DEFAULT_SETTINGS,
-            ...parsed,
-            downloadSettings: {
-              ...DEFAULT_DOWNLOAD_SETTINGS,
-              ...(parsed.downloadSettings || {}),
-            },
-          };
-
-          // Handle legacy migration: searchLayout → defaultLayout
-          if ('searchLayout' in parsed && !settings.defaultLayout) {
-            settings.defaultLayout = parsed.searchLayout || 'list';
-          }
-
-          return settings;
-        } catch (error) {
-          logger().error('Storage', 'Failed to deserialize settings', {
-            error,
-          });
-          return DEFAULT_SETTINGS;
-        }
-      },
+    let disposed = false;
+    let revision = 0;
+    const unsubscribe = subscribeToSettings((settings) => {
+      revision++;
+      if (!disposed) store.setState(normalize(settings));
     });
-
-    // Apply the plugin to the store
-    return plugin(store as any);
+    void readStoredSettings()
+      .then((settings) => {
+        if (!disposed && revision === 0) store.setState(normalize(settings));
+      })
+      .catch((error) => {
+        logger().error('Storage', 'Failed to load settings', { error });
+      });
+    return () => {
+      disposed = true;
+      unsubscribe();
+    };
   }, []);
 
-  const updateSettings = (updates: Partial<SettingsAtomState>) => {
-    const currentState = store.getState();
-    store.setState({
-      ...currentState,
-      ...updates,
-      // Ensure download settings are merged properly
-      downloadSettings: updates.downloadSettings
-        ? {
-            ...currentState.downloadSettings,
-            ...updates.downloadSettings,
-          }
-        : currentState.downloadSettings,
-    });
+  const updateSettings = async (updates: Partial<SettingsAtomState>) => {
+    const current = store.getState();
+    store.setState(
+      normalize({
+        ...current,
+        ...updates,
+        downloadSettings: {
+          ...current.downloadSettings,
+          ...updates.downloadSettings,
+        },
+      })
+    );
+    try {
+      await updateStoredSettings((current) => ({
+        ...current,
+        ...updates,
+        ...(updates.downloadSettings
+          ? {
+              downloadSettings: {
+                ...DEFAULT_DOWNLOAD_SETTINGS,
+                ...current.downloadSettings,
+                ...updates.downloadSettings,
+              },
+            }
+          : {}),
+      }));
+    } catch (error) {
+      logger().error('Storage', 'Failed to persist settings', { error });
+    }
   };
 
-  return api(store).setExports({
-    updateSettings,
-  });
+  return api(store).setExports({ updateSettings });
 });

@@ -26,7 +26,7 @@ EcosystemProvider (app/_layout.tsx)
 ├── bookmarkListAtom   → persisted, loads all bookmarks on init
 ├── bookmarkAtomFamily → per-manga, persisted to manga_${id}
 ├── downloadManagerAtom → tracks active/paused downloads
-├── downloadQueueAtom  → manages download queue + concurrency
+├── downloadQueueAtom  → observes downloadQueueService
 └── offlineCacheAtom   → persisted cache for offline browsing
 ```
 
@@ -42,7 +42,7 @@ bookmarkListAtom
   └── bookmarkAtomFamily (per-manga instances)
 
 downloadQueueAtom
-  └── downloadManagerAtom (executes queued downloads)
+  └── downloadQueueService (executes and persists queued downloads)
 
 offlineCacheAtom (independent, integrates with networkAtom via hooks)
 ```
@@ -55,6 +55,10 @@ offlineCacheAtom (independent, integrates with networkAtom via hooks)
 
 **File**: `atoms/settingsAtom.ts`  
 **Persistence**: `AsyncStorage` key `app_settings`
+
+The atom and `settingsService` share `settingsStorage` for serialized updates.
+Each update merges against the latest stored record, and subscribers receive
+changes from both callers so theme changes preserve reader preferences.
 
 Manages all app-wide settings with defaults and legacy migration support.
 
@@ -286,9 +290,11 @@ const allActive = useActiveDownloads();
 ### downloadQueueAtom
 
 **File**: `atoms/downloadQueueAtom.ts`  
-**Persistence**: queue state to AsyncStorage
+**Persistence**: owned by `downloadQueueService` in AsyncStorage
 
-Manages the download queue, respects `maxConcurrentDownloads` from settings, and auto-starts next download when one completes.
+Observes the service queue and forwards queue actions to it. The service owns
+execution, concurrency, restart recovery, and persistence; subscribing to the
+atom does not create a second queue or a second storage format.
 
 **State shape**:
 

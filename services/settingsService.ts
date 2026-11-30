@@ -8,6 +8,11 @@ import { fetchMangaDetails } from './mangaFireService';
 import { resolveStoredMangaId } from './mangaIdMigrationService';
 import { imageCache } from './CacheImages';
 import { logger } from '@/utils/logger';
+import {
+  readStoredSettings,
+  updateStoredSettings,
+  type StoredSettings,
+} from './settingsStorage';
 import type {
   ReaderContentProfile,
   ReaderProfileSettings,
@@ -49,8 +54,6 @@ interface DownloadSettings {
   autoCleanupEnabled: boolean;
   autoCleanupDays: number; // days after which to auto-cleanup
 }
-
-const SETTINGS_KEY = 'app_settings';
 
 const DEFAULT_DOWNLOAD_SETTINGS: DownloadSettings = {
   maxConcurrentDownloads: 3,
@@ -169,9 +172,8 @@ function createDefaultAppSettings(): AppSettings {
 
 export async function getAppSettings(): Promise<AppSettings> {
   try {
-    const settingsStr = await AsyncStorage.getItem(SETTINGS_KEY);
-    if (settingsStr) {
-      const settings = JSON.parse(settingsStr);
+    const settings = await readStoredSettings();
+    if (Object.keys(settings).length > 0) {
       if (!settings.downloadSettings) {
         settings.downloadSettings = DEFAULT_DOWNLOAD_SETTINGS;
       }
@@ -193,10 +195,23 @@ export async function getAppSettings(): Promise<AppSettings> {
 export async function setAppSettings(settings: AppSettings): Promise<void> {
   try {
     const normalized = ensureReaderProfiles({ ...settings });
-    await AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify(normalized));
+    await updateStoredSettings(() => normalized);
   } catch (error) {
     logger().error('Service', 'Error saving app settings', { error });
   }
+}
+
+function mutateAppSettings(
+  mutate: (settings: AppSettings) => void
+): Promise<StoredSettings> {
+  return updateStoredSettings((current) => {
+    const settings: AppSettings = {
+      ...createDefaultAppSettings(),
+      ...ensureReaderProfiles({ ...current }),
+    };
+    mutate(settings);
+    return ensureReaderProfiles(settings);
+  });
 }
 
 export async function getDefaultLayout(): Promise<'grid' | 'list'> {
@@ -205,9 +220,9 @@ export async function getDefaultLayout(): Promise<'grid' | 'list'> {
 }
 
 export async function setDefaultLayout(layout: 'grid' | 'list'): Promise<void> {
-  const settings = await getAppSettings();
-  settings.defaultLayout = layout;
-  await setAppSettings(settings);
+  await mutateAppSettings((settings) => {
+    settings.defaultLayout = layout;
+  });
 }
 
 export async function getReaderProfile(
@@ -221,22 +236,23 @@ export async function patchReaderProfile(
   profile: ReaderContentProfile,
   updates: Partial<ReaderProfileSettings>
 ): Promise<ReaderProfileSettings> {
-  const settings = await getAppSettings();
-  const nextProfile: ReaderProfileSettings = {
-    ...settings.readerProfiles[profile],
-    ...updates,
-  };
-  if (typeof updates.readerDimPercent === 'number') {
-    nextProfile.readerDimPercent = Math.max(
-      0,
-      Math.min(70, Math.round(updates.readerDimPercent))
-    );
-  }
-  settings.readerProfiles[profile] = nextProfile;
-  if (profile === 'manga') {
-    mirrorProfileToLegacyFields(settings, nextProfile);
-  }
-  await setAppSettings(settings);
+  let nextProfile!: ReaderProfileSettings;
+  await mutateAppSettings((settings) => {
+    nextProfile = {
+      ...settings.readerProfiles[profile],
+      ...updates,
+    };
+    if (typeof updates.readerDimPercent === 'number') {
+      nextProfile.readerDimPercent = Math.max(
+        0,
+        Math.min(70, Math.round(updates.readerDimPercent))
+      );
+    }
+    settings.readerProfiles[profile] = nextProfile;
+    if (profile === 'manga') {
+      mirrorProfileToLegacyFields(settings, nextProfile);
+    }
+  });
   return nextProfile;
 }
 
@@ -315,9 +331,9 @@ export async function getDebugTabEnabled(): Promise<boolean> {
 }
 
 export async function setDebugTabEnabled(enabled: boolean): Promise<void> {
-  const settings = await getAppSettings();
-  settings.enableDebugTab = enabled;
-  await setAppSettings(settings);
+  await mutateAppSettings((settings) => {
+    settings.enableDebugTab = enabled;
+  });
 }
 
 export async function getShowReaderSettingsButton(): Promise<boolean> {
@@ -328,9 +344,9 @@ export async function getShowReaderSettingsButton(): Promise<boolean> {
 export async function setShowReaderSettingsButton(
   show: boolean
 ): Promise<void> {
-  const settings = await getAppSettings();
-  settings.showReaderSettingsButton = show;
-  await setAppSettings(settings);
+  await mutateAppSettings((settings) => {
+    settings.showReaderSettingsButton = show;
+  });
 }
 
 export async function isOnboardingCompleted(): Promise<boolean> {
@@ -341,9 +357,9 @@ export async function isOnboardingCompleted(): Promise<boolean> {
 export async function setOnboardingCompleted(
   completed: boolean
 ): Promise<void> {
-  const settings = await getAppSettings();
-  settings.onboardingCompleted = completed;
-  await setAppSettings(settings);
+  await mutateAppSettings((settings) => {
+    settings.onboardingCompleted = completed;
+  });
 }
 
 export async function exportAppData() {
@@ -583,30 +599,25 @@ export async function updateDownloadSettings(
   newSettings: Partial<DownloadSettings>
 ): Promise<void> {
   try {
-    const appSettings = await getAppSettings();
-    const currentDownloadSettings =
-      appSettings.downloadSettings || DEFAULT_DOWNLOAD_SETTINGS;
-
-    appSettings.downloadSettings = {
-      ...currentDownloadSettings,
-      ...newSettings,
-    };
-
-    await setAppSettings(appSettings);
+    await mutateAppSettings((settings) => {
+      settings.downloadSettings = {
+        ...DEFAULT_DOWNLOAD_SETTINGS,
+        ...settings.downloadSettings,
+        ...newSettings,
+      };
+    });
   } catch (error) {
     logger().error('Service', 'Error updating download settings', { error });
-    throw error;
   }
 }
 
 export async function resetDownloadSettings(): Promise<void> {
   try {
-    const appSettings = await getAppSettings();
-    appSettings.downloadSettings = DEFAULT_DOWNLOAD_SETTINGS;
-    await setAppSettings(appSettings);
+    await mutateAppSettings((settings) => {
+      settings.downloadSettings = DEFAULT_DOWNLOAD_SETTINGS;
+    });
   } catch (error) {
     logger().error('Service', 'Error resetting download settings', { error });
-    throw error;
   }
 }
 

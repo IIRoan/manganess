@@ -38,6 +38,7 @@
     "format:write": "prettier --write .",
     "test": "jest",
     "test:coverage": "jest --coverage",
+    "test:e2e:android": "python3 scripts/android-ui-e2e.py",
     "doctor": "bunx expo-doctor"
   },
   "dependencies": {

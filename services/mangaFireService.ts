@@ -21,7 +21,7 @@ import {
   updateMangaStatus,
   isLoggedInToAniList,
 } from '@/services/anilistService';
-import { getMangaData, setMangaData } from '@/services/bookmarkService';
+import { getMangaData, updateMangaData } from '@/services/bookmarkService';
 import { setLastReadManga } from './readChapterService';
 import { performanceMonitor } from '@/utils/performance';
 import { logger } from '@/utils/logger';
@@ -1179,43 +1179,37 @@ export const markChapterAsRead = async (
       });
     await setLastReadManga(id, mangaTitle, chapterNumber);
 
-    const mangaData = await getMangaData(id);
-    if (mangaData) {
-      const updatedReadChapters = Array.from(
-        new Set([...mangaData.readChapters, chapterNumber])
-      );
-      const highestChapter = Math.max(
-        ...updatedReadChapters.map((ch) => parseFloat(ch))
-      ).toString();
-      const shouldRefreshTitle =
-        !mangaData.title ||
-        mangaData.title === 'Chapter' ||
-        mangaData.title === 'Unknown';
-      await setMangaData({
-        ...mangaData,
-        ...(shouldRefreshTitle ? { title: mangaTitle } : {}),
-        readChapters: updatedReadChapters,
-        lastReadChapter: highestChapter,
-        lastUpdated: Date.now(),
-      });
-
-      if (isDebugEnabled())
-        log.info('Storage', 'Marked chapter as read', {
+    await updateMangaData(id, (mangaData) => {
+      if (mangaData) {
+        const updatedReadChapters = Array.from(
+          new Set([...mangaData.readChapters, chapterNumber])
+        );
+        const highestChapter = Math.max(
+          ...updatedReadChapters.map((ch) => parseFloat(ch))
+        ).toString();
+        const shouldRefreshTitle =
+          !mangaData.title ||
+          mangaData.title === 'Chapter' ||
+          mangaData.title === 'Unknown';
+        return {
+          ...mangaData,
+          ...(shouldRefreshTitle ? { title: mangaTitle } : {}),
+          readChapters: updatedReadChapters,
+          lastReadChapter: highestChapter,
+          lastUpdated: Date.now(),
+        };
+      } else {
+        return {
           id,
-          mangaTitle,
-          chapterNumber,
-        });
-    } else {
-      await setMangaData({
-        id,
-        title: mangaTitle,
-        bannerImage: '',
-        bookmarkStatus: null,
-        readChapters: [chapterNumber],
-        lastReadChapter: chapterNumber,
-        lastUpdated: Date.now(),
-      });
-    }
+          title: mangaTitle,
+          bannerImage: '',
+          bookmarkStatus: null,
+          readChapters: [chapterNumber],
+          lastReadChapter: chapterNumber,
+          lastUpdated: Date.now(),
+        };
+      }
+    });
   } catch (error) {
     log.error('Storage', 'Error marking chapter as read', {
       error: error instanceof Error ? error.message : String(error),

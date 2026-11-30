@@ -26,6 +26,7 @@ jest.mock('../downloadQueue', () => ({
     updateDownloadProgress: jest.fn().mockResolvedValue(undefined),
     failDownload: jest.fn().mockResolvedValue(undefined),
     completeDownload: jest.fn().mockResolvedValue(undefined),
+    updateDownloadState: jest.fn().mockResolvedValue(undefined),
   },
 }));
 

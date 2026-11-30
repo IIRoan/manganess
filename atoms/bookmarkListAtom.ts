@@ -4,6 +4,7 @@ import { BookmarkListAtomState } from '@/types/atoms';
 import { MangaData } from '@/types/manga';
 import { logger } from '@/utils/logger';
 import { offlineCacheService } from '@/services/offlineCacheService';
+import { updateBookmarkIndex } from '@/services/bookmarkIndex';
 
 const MANGA_STORAGE_PREFIX = 'manga_';
 const BOOKMARK_KEYS_KEY = 'bookmarkKeys';
@@ -92,16 +93,6 @@ export const bookmarkListAtom = atom('bookmarkList', () => {
     }
   };
 
-  const persistBookmarkKeys = async (keys: string[]) => {
-    try {
-      await AsyncStorage.setItem(BOOKMARK_KEYS_KEY, JSON.stringify(keys));
-    } catch (error) {
-      logger().error('Storage', 'Failed to persist bookmarkKeys', {
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
-  };
-
   const addBookmark = async (manga: MangaData) => {
     const log = logger();
     try {
@@ -111,23 +102,24 @@ export const bookmarkListAtom = atom('bookmarkList', () => {
         JSON.stringify(manga)
       );
 
-      const currentState = store.getState();
       const bookmarkKey = `bookmark_${manga.id}`;
+      const updatedKeys = await updateBookmarkIndex((keys) => [
+        ...keys,
+        bookmarkKey,
+      ]);
+      const currentState = store.getState();
 
       // Check if already bookmarked - update in place
       const existingIndex = currentState.bookmarks.findIndex(
         (b) => b.id === manga.id
       );
       let updatedBookmarks: MangaData[];
-      let updatedKeys: string[];
 
       if (existingIndex >= 0) {
         updatedBookmarks = [...currentState.bookmarks];
         updatedBookmarks[existingIndex] = manga;
-        updatedKeys = currentState.bookmarkKeys;
       } else {
         updatedBookmarks = [...currentState.bookmarks, manga];
-        updatedKeys = [...currentState.bookmarkKeys, bookmarkKey];
       }
 
       store.setState({
@@ -136,7 +128,6 @@ export const bookmarkListAtom = atom('bookmarkList', () => {
         lastUpdated: Date.now(),
       });
 
-      await persistBookmarkKeys(updatedKeys);
       await setBookmarkChanged();
 
       // Trigger offline cache for bookmarked manga
@@ -160,14 +151,14 @@ export const bookmarkListAtom = atom('bookmarkList', () => {
     try {
       await AsyncStorage.removeItem(`${MANGA_STORAGE_PREFIX}${mangaId}`);
 
-      const currentState = store.getState();
       const bookmarkKey = `bookmark_${mangaId}`;
+      const updatedKeys = await updateBookmarkIndex((keys) =>
+        keys.filter((key) => key !== bookmarkKey)
+      );
+      const currentState = store.getState();
 
       const updatedBookmarks = currentState.bookmarks.filter(
         (b) => b.id !== mangaId
-      );
-      const updatedKeys = currentState.bookmarkKeys.filter(
-        (k) => k !== bookmarkKey
       );
 
       store.setState({
@@ -176,7 +167,6 @@ export const bookmarkListAtom = atom('bookmarkList', () => {
         lastUpdated: Date.now(),
       });
 
-      await persistBookmarkKeys(updatedKeys);
       await setBookmarkChanged();
 
       // Update offline cache
