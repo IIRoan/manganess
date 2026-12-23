@@ -8,6 +8,8 @@ verification, changes sources, or publishes updates.
 
 1. Discover recognized legacy/current interfaces, including bounded namespace
    wrappers and known method aliases. Prefer a working adapter for each request kind.
+   When no global exists (ES-module builds, Dec 2026), read the page's own module
+   chunks to map the internal names to their minified exports, then import that chunk.
 2. Try at most **four attempts within 15 seconds**. Re-sign once for an explicit
    token error, or rediscover after a signing/decoding failure. A missing popular
    collection may fall back to the hot-title collection, never to a different manga.
