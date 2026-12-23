@@ -76,6 +76,7 @@ export const VRF_PROTECTION_HELPERS_JS = `
         consider(child, source + '.' + keys[i], depth + 1);
       }
     }
+    consider(member(window, ['__manganessEsmProtection']), 'esm', 2);
     consider(window, 'window', 2);
     var keys;
     try { keys = Object.getOwnPropertyNames(window); } catch (e) { keys = []; }
@@ -100,7 +101,62 @@ export const VRF_PROTECTION_HELPERS_JS = `
     return ranked[0].candidate;
   }
 
-  function isProtectionReady() { return !!findProtectionModule(); }
+  // The site's chunk names its functions internally ("n._signRequest=Rr") but exports
+  // them under per-build letters ("export{Rr as a}"). Resolve the letters from source.
+  function resolveEsmExports(source) {
+    var exported = Object.create(null), names = Object.create(null);
+    (source.match(/export *[{][^}]*[}]/g) || []).forEach(function(clause) {
+      clause.slice(clause.indexOf('{') + 1, -1).split(',').forEach(function(part) {
+        var pair = part.trim().split(/ +as +/);
+        if (pair[0]) exported[pair[0]] = pair[1] || pair[0];
+      });
+    });
+    ['axios', '_signRequest', '_readProtectedBody', '_readProtectedError'].forEach(function(name) {
+      var assigned = new RegExp('[.]' + name + ' *= *([A-Za-z0-9_$]+) *[,;]').exec(source);
+      if (assigned && exported[assigned[1]]) names[name] = exported[assigned[1]];
+    });
+    return names.axios && names._signRequest && names._readProtectedBody ? names : null;
+  }
+
+  // Since Dec 2026 the module is no longer a global. Importing its URL returns the
+  // instance the page already runs, including its key/clock state.
+  function loadEsmProtection() {
+    var state = window.__manganessEsmLoad || (window.__manganessEsmLoad = { busy: false, retryAt: 0 });
+    if (state.busy || Date.now() < state.retryAt) return;
+    var urls = [];
+    try {
+      document.querySelectorAll('link[rel="modulepreload"][href],script[type="module"][src]').forEach(function(node) {
+        var url = node.href || node.src;
+        if (urls.indexOf(url) === -1) urls.push(url);
+      });
+    } catch (e) { return; }
+    if (!urls.length) return;
+    state.busy = true;
+    function done() { state.busy = false; state.retryAt = Date.now() + 2000; }
+    Promise.all(urls.map(function(url) {
+      return fetch(url, { cache: 'force-cache' }).then(function(response) {
+        return response.ok ? response.text() : '';
+      }).then(function(source) { return { url: url, names: resolveEsmExports(source) }; })
+        .catch(function() { return { url: url, names: null }; });
+    })).then(function(chunks) {
+      var chunk = chunks.filter(function(item) { return item.names; })[0];
+      if (!chunk) return done();
+      // An inline module script runs as page code, so it does not rely on import() in injected JS.
+      var script = document.createElement('script');
+      script.type = 'module';
+      script.textContent = 'import * as m from ' + JSON.stringify(chunk.url) + ';' +
+        'const names = ' + JSON.stringify(chunk.names) + ';' +
+        'window.__manganessEsmProtection = Object.fromEntries(Object.keys(names).map(k => [k, m[names[k]]]));';
+      script.onload = script.onerror = function() { script.remove(); done(); };
+      document.head.appendChild(script);
+    }).catch(done);
+  }
+
+  function isProtectionReady() {
+    if (findProtectionModule()) return true;
+    loadEsmProtection();
+    return false;
+  }
 
   function adapterState() {
     var build = member(window, ['__build']) || '';

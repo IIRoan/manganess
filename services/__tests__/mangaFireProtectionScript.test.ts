@@ -71,18 +71,19 @@ function createV2Module(
   return { module, client, respond };
 }
 
-function runHelpers(window: object, fetch = jest.fn()) {
+function runHelpers(window: object, fetch = jest.fn(), document?: object) {
   return new Function(
     'window',
     'ArrayBuffer',
     'TextDecoder',
     'URLSearchParams',
     'fetch',
+    'document',
     `
     ${VRF_PROTECTION_HELPERS_JS}
     return { isProtectionReady: isProtectionReady, fetchProtectedJson: fetchProtectedJson };
   `
-  )(window, ArrayBuffer, TextDecoder, URLSearchParams, fetch) as {
+  )(window, ArrayBuffer, TextDecoder, URLSearchParams, fetch, document) as {
     isProtectionReady: () => boolean;
     fetchProtectedJson: (
       path: string,
@@ -116,6 +117,59 @@ describe('MangaFire injected protection script', () => {
     expect(postMessage).toHaveBeenCalledWith(
       JSON.stringify({ type: 'ready', discovery: 'renamedBuild' })
     );
+  });
+
+  it('discovers a module-private build through its minified ES exports', async () => {
+    const { module } = createV2Module();
+    const source =
+      'n._readProtectedError=Ur,n._readProtectedBody=Vr,n._signRequest=R$,x=1;' +
+      'var ir=rr(_t);n.axios=ir,n.axios.Axios=$n;' +
+      'export{R$ as a,ir as c,Ur as i,Yr as n,Vr as r};';
+    const url = 'https://cdn.example/polyfill.js';
+    const exportsByLetter = {
+      a: module._signRequest,
+      c: module.axios,
+      i: jest.fn(),
+      r: module._readProtectedBody,
+    };
+    const window: Record<string, unknown> = {};
+    const appendChild = jest.fn((script: { textContent: string }) => {
+      expect(script.textContent).toContain(`from "${url}"`);
+      new Function(
+        'window',
+        'm',
+        script.textContent.replace(/^import.*?;/, '')
+      )(window, exportsByLetter);
+    });
+    const document = {
+      querySelectorAll: () => [
+        { href: 'https://cdn.example/vendor.js' },
+        { href: url },
+        { src: url },
+      ],
+      createElement: () => ({}),
+      head: { appendChild },
+    };
+    const fetch = jest.fn(async (target: string) => ({
+      ok: true,
+      text: async () => (target === url ? source : 'export{q as t};'),
+    }));
+    const helpers = runHelpers(window, fetch, document);
+
+    expect(helpers.isProtectionReady()).toBe(false);
+    expect(helpers.isProtectionReady()).toBe(false);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(helpers.isProtectionReady()).toBe(true);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(appendChild).toHaveBeenCalledTimes(1);
+
+    const result = await helpers.fetchProtectedJson(
+      '/top-titles',
+      { type: 'trending' },
+      { path: '/titles/top', params: { type: 'popular' } }
+    );
+    expect(module._signRequest).toHaveBeenCalled();
+    expect(result.status).toBe(200);
   });
 
   it('signs and decodes v2 requests using the same client and URI serializer', async () => {
