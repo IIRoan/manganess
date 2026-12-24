@@ -134,6 +134,8 @@ export type StoredMangaIdResolution =
   | {
       action: 'local_only';
       id: string;
+      /** MangaFire could not be asked, so a later try may still find it. */
+      lookupFailed?: true;
     };
 
 function posterFromTitleDetails(
@@ -185,6 +187,7 @@ export async function resolveStoredMangaId(
   const lookupIds =
     isComposite && hidCandidate ? [hidCandidate] : [normalizedId];
 
+  let lookupFailed = false;
   for (const candidateId of lookupIds) {
     try {
       const details = await fetchTitleDetailsIfExists(candidateId);
@@ -192,6 +195,7 @@ export async function resolveStoredMangaId(
         return resolutionFromDetails(details, normalizedId, candidateId);
       }
     } catch (error) {
+      lookupFailed = true;
       log.warn('Service', 'Stored manga ID lookup failed', {
         storedId: normalizedId,
         candidateId,
@@ -204,9 +208,12 @@ export async function resolveStoredMangaId(
   const legacyResolution = await resolveLegacyMangaId(
     legacyLookupId,
     hintTitle
-  );
+  ).catch(() => {
+    lookupFailed = true;
+    return null;
+  });
 
-  if (legacyResolution.status === 'resolved') {
+  if (legacyResolution?.status === 'resolved') {
     return {
       action: 'remap',
       fromId: normalizedId,
@@ -216,7 +223,11 @@ export async function resolveStoredMangaId(
     };
   }
 
-  return { action: 'local_only', id: normalizedId };
+  return {
+    action: 'local_only',
+    id: normalizedId,
+    ...(lookupFailed ? { lookupFailed } : {}),
+  };
 }
 
 function scoreLegacyMatch(
@@ -257,6 +268,7 @@ function scoreLegacyMatch(
   return 0;
 }
 
+/** Throws when a search failed and the others found nothing. */
 export async function resolveLegacyMangaId(
   legacyId: string,
   hintTitle?: string
@@ -275,6 +287,7 @@ export async function resolveLegacyMangaId(
   );
 
   const matches = new Map<string, { item: MangaItem; score: number }>();
+  let searchError: unknown;
 
   for (const keyword of searchTerms) {
     try {
@@ -291,6 +304,7 @@ export async function resolveLegacyMangaId(
         }
       }
     } catch (error) {
+      searchError = error;
       log.warn('Service', 'Legacy manga search failed', {
         legacyId: normalizedLegacyId,
         keyword,
@@ -302,6 +316,10 @@ export async function resolveLegacyMangaId(
   const rankedMatches = Array.from(matches.values()).sort(
     (left, right) => right.score - left.score
   );
+
+  if (rankedMatches.length === 0 && searchError) {
+    throw searchError;
+  }
 
   if (rankedMatches.length === 0) {
     return { status: 'not_found', ...(hintTitle ? { hintTitle } : {}) };
@@ -414,11 +432,19 @@ export async function portLegacyMangaToNewId(
         : {}),
     });
   } else if (sourceManga) {
+    // The new id can already be in the library: keep that entry, add to it.
     await setMangaData({
       ...sourceManga,
+      ...targetManga,
       id: normalizedTargetId,
       title: target.title,
       bannerImage: target.bannerImage || sourceManga.bannerImage,
+      readChapters: Array.from(
+        new Set([
+          ...(targetManga?.readChapters ?? []),
+          ...(sourceManga.readChapters ?? []),
+        ])
+      ),
       ...(target.totalChapters !== undefined
         ? { totalChapters: target.totalChapters }
         : {}),

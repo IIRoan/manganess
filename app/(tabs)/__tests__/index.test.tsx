@@ -37,8 +37,9 @@ jest.mock('@/services/mangaFireApi', () => ({
 }));
 
 const mockShowToast = jest.fn();
+const mockHideToast = jest.fn();
 jest.mock('@/hooks/useToast', () => ({
-  useToast: () => ({ showToast: mockShowToast, hideToast: jest.fn() }),
+  useToast: () => ({ showToast: mockShowToast, hideToast: mockHideToast }),
 }));
 
 jest.mock('@/utils/mangaFireHealth', () => ({
@@ -77,25 +78,12 @@ jest.mock('@/hooks/useOffline', () => ({
 // Mock useCachedData hook
 const mockGetCachedHomeData = jest.fn();
 const mockCacheHomeData = jest.fn();
+let mockHomeCacheLoaded: Promise<void> = Promise.resolve();
 jest.mock('@/hooks/useCachedData', () => ({
   useCachedData: () => ({
+    homeCacheLoaded: mockHomeCacheLoaded,
     getCachedHomeData: mockGetCachedHomeData,
     cacheHomeData: mockCacheHomeData,
-    cacheMangaDetails: jest.fn(),
-    getCachedMangaDetails: jest.fn(() => null),
-    cacheSearchResults: jest.fn(),
-    getCachedSearchResults: jest.fn(() => null),
-    updateMangaBookmarkStatus: jest.fn(),
-    removeMangaFromCache: jest.fn(),
-    getBookmarkedMangaDetails: jest.fn(() => []),
-    clearAllCache: jest.fn(),
-    getCacheStats: jest.fn(() => ({
-      mangaCount: 0,
-      bookmarkedCount: 0,
-      searchQueriesCount: 0,
-      hasHomeData: false,
-    })),
-    cleanExpiredEntries: jest.fn(),
   }),
 }));
 
@@ -204,6 +192,7 @@ describe('HomeScreen', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockIsOffline = false;
+    mockHomeCacheLoaded = Promise.resolve();
     mockRouterNavigate.mockClear();
     mockCheckForCloudflare.mockClear();
     mockResetCloudflareDetection.mockClear();
@@ -295,7 +284,7 @@ describe('HomeScreen', () => {
     );
 
     await waitFor(() => {
-      expect(queryByText('Retry')).toBeTruthy();
+      expect(queryByText('Try Again')).toBeTruthy();
     });
   });
 
@@ -309,12 +298,12 @@ describe('HomeScreen', () => {
 
     await waitFor(
       () => {
-        expect(queryByText('Retry')).toBeTruthy();
+        expect(queryByText('Try Again')).toBeTruthy();
       },
       { timeout: 3000 }
     );
 
-    const retryButton = queryByText('Retry');
+    const retryButton = queryByText('Try Again');
     if (retryButton) {
       fireEvent.press(retryButton);
 
@@ -428,6 +417,59 @@ describe('HomeScreen', () => {
     fireEvent.press(getByText('Explore by Genre'));
 
     expect(mockRouterNavigate).toHaveBeenCalledWith('/genres');
+  });
+
+  describe('cold start, while storage is still being read', () => {
+    beforeEach(() => {
+      mockFetchHomeMangaData.mockImplementation(() => new Promise(() => {}));
+      mockHomeCacheLoaded = new Promise<void>((resolve) =>
+        setTimeout(() => {
+          mockGetCachedHomeData.mockReturnValue({
+            ...defaultHomeData,
+            cachedAt: Date.now(),
+          });
+          resolve();
+        }, 50)
+      );
+    });
+
+    it('shows the saved home page before the network answers', async () => {
+      const { findByTestId } = renderScreen();
+      expect(await findByTestId('manga-card-2')).toBeTruthy();
+    });
+
+    it('shows the saved home page when offline', async () => {
+      mockIsOffline = true;
+      const { findByTestId, queryByText } = renderScreen();
+      expect(await findByTestId('manga-card-2')).toBeTruthy();
+      expect(queryByText("You're Offline")).toBeNull();
+    });
+  });
+
+  it('only hides its own "having trouble" message', async () => {
+    mockGetCachedHomeData.mockReturnValue(defaultHomeData);
+    const { findByTestId, unmount } = renderScreen();
+    await findByTestId('manga-card-2');
+    await waitFor(() => expect(mockCacheHomeData).toHaveBeenCalled());
+    unmount();
+    expect(mockHideToast).not.toHaveBeenCalled();
+  });
+
+  it('hides the "having trouble" message once the page is there', async () => {
+    let answer!: (data: HomeMangaData) => void;
+    mockFetchHomeMangaData.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      })
+    );
+    const { findByTestId } = renderScreen();
+    await waitFor(() => expect(mockShowToast).toHaveBeenCalled(), {
+      timeout: 3000,
+    });
+    expect(mockHideToast).not.toHaveBeenCalled();
+    answer(defaultHomeData);
+    await findByTestId('manga-card-2');
+    expect(mockHideToast).toHaveBeenCalledTimes(1);
   });
 
   it('loads and displays cached data on mount', async () => {

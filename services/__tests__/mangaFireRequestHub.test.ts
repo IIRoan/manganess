@@ -89,4 +89,64 @@ describe('mangaFireRequestHub', () => {
     expect(timestamps).toHaveLength(2);
     expect(timestamps[1]! - timestamps[0]!).toBeGreaterThanOrEqual(350);
   });
+
+  it('keeps a burst within two parallel requests, spaced apart', async () => {
+    let active = 0;
+    let peak = 0;
+    const startedAt: number[] = [];
+
+    await Promise.all(
+      Array.from({ length: 5 }, () =>
+        withMangaFireRateLimit(async () => {
+          startedAt.push(Date.now());
+          peak = Math.max(peak, ++active);
+          await new Promise((resolve) => setTimeout(resolve, 700));
+          active -= 1;
+        })
+      )
+    );
+
+    const gaps = startedAt.slice(1).map((time, i) => time - startedAt[i]!);
+    expect(peak).toBe(2);
+    expect(Math.min(...gaps)).toBeGreaterThanOrEqual(350);
+  });
+
+  it('lets a forced refresh win over the older request it replaced', async () => {
+    let finishOld!: (value: string) => void;
+    let finishNew!: (value: string) => void;
+    const old = scheduleMangaFireRequest(
+      'details:test',
+      () => new Promise<string>((resolve) => (finishOld = resolve))
+    );
+    const forced = scheduleMangaFireRequest(
+      'details:test',
+      () => new Promise<string>((resolve) => (finishNew = resolve)),
+      { force: true }
+    );
+
+    finishOld('old');
+    await old;
+    const joined = jest.fn(async () => 'third request');
+    const third = scheduleMangaFireRequest('details:test', joined, {
+      ttlMs: 0,
+    });
+    finishNew('new');
+    await Promise.all([forced, third]);
+    expect(joined).not.toHaveBeenCalled();
+    expect(peekFreshCache('details:test', 60_000)).toBe('new');
+  });
+
+  it('does not let a slow older request overwrite forced data', async () => {
+    let finishOld!: (value: string) => void;
+    const old = scheduleMangaFireRequest(
+      'details:test',
+      () => new Promise<string>((resolve) => (finishOld = resolve))
+    );
+    await scheduleMangaFireRequest('details:test', async () => 'new', {
+      force: true,
+    });
+    finishOld('old');
+    await old;
+    expect(peekFreshCache('details:test', 60_000)).toBe('new');
+  });
 });

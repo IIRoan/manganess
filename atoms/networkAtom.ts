@@ -5,7 +5,9 @@ import { logger } from '@/utils/logger';
 
 // Debounce delays (in milliseconds)
 const OFFLINE_DEBOUNCE_DELAY = 5000; // Wait 5 seconds before marking as offline
-const ONLINE_INDICATOR_DEBOUNCE_DELAY = 2000; // Wait 2 seconds before hiding offline indicator
+// The indicator covers the page title, so it only announces a change.
+const OFFLINE_INDICATOR_DURATION = 4000;
+const ONLINE_INDICATOR_DURATION = 2000;
 
 /**
  * Network Atom
@@ -15,7 +17,8 @@ const ONLINE_INDICATOR_DEBOUNCE_DELAY = 2000; // Wait 2 seconds before hiding of
  * Key behaviors:
  * - Subscribes to NetInfo once (singleton subscription via Zedux)
  * - Going offline: waits 5s before setting isOffline=true (avoids false positives)
- * - Coming online: clears isOffline immediately, hides indicator after 2s
+ * - Coming online: clears isOffline immediately
+ * - Shows the indicator for 4s after going offline and 2s after coming online
  *
  * Dependencies: NetInfo (external subscription)
  * Persistence: none (ephemeral state)
@@ -32,21 +35,39 @@ export const networkAtom = atom('network', () => {
     showOfflineIndicator: false,
   });
 
+  // NetInfo repeats itself at startup; every new object re-renders all covers.
+  const update = (next: Partial<NetworkAtomState>) => {
+    const current = store.getState();
+    const merged = { ...current, ...next };
+    if (JSON.stringify(merged) !== JSON.stringify(current)) {
+      store.setState(merged);
+    }
+  };
+
   let offlineTimerId: ReturnType<typeof setTimeout> | null = null;
-  let onlineTimerId: ReturnType<typeof setTimeout> | null = null;
+  let indicatorTimerId: ReturnType<typeof setTimeout> | null = null;
+
+  const hideIndicatorAfter = (delay: number) => {
+    if (indicatorTimerId) clearTimeout(indicatorTimerId);
+    indicatorTimerId = setTimeout(
+      () => update({ showOfflineIndicator: false }),
+      delay
+    );
+  };
 
   injectEffect(() => {
     // Get initial network state
     NetInfo.fetch().then((state) => {
       const isOffline =
         !state.isConnected || state.isInternetReachable === false;
-      store.setState({
+      update({
         isOffline,
         isConnected: state.isConnected ?? false,
         networkType: state.type,
         isInternetReachable: state.isInternetReachable,
         showOfflineIndicator: isOffline,
       });
+      if (isOffline) hideIndicatorAfter(OFFLINE_INDICATOR_DURATION);
     });
 
     // Subscribe to network state changes
@@ -55,12 +76,6 @@ export const networkAtom = atom('network', () => {
         !state.isConnected || state.isInternetReachable === false;
 
       if (isCurrentlyOffline) {
-        // Cancel pending hide-indicator timer when connectivity drops again
-        if (onlineTimerId) {
-          clearTimeout(onlineTimerId);
-          onlineTimerId = null;
-        }
-
         // Clear any pending offline timer before scheduling a new one
         if (offlineTimerId) {
           clearTimeout(offlineTimerId);
@@ -68,13 +83,16 @@ export const networkAtom = atom('network', () => {
 
         // Only mark as offline after a delay to account for short connectivity losses
         offlineTimerId = setTimeout(() => {
-          store.setState({
+          const isNews = !store.getState().isOffline;
+          update({
             isOffline: true,
             isConnected: state.isConnected ?? false,
             networkType: state.type,
             isInternetReachable: state.isInternetReachable,
-            showOfflineIndicator: true,
+            ...(isNews ? { showOfflineIndicator: true } : {}),
           });
+          if (!isNews) return;
+          hideIndicatorAfter(OFFLINE_INDICATOR_DURATION);
           logger().info('Network', 'Device went offline (after debounce)', {
             type: state.type,
             isConnected: state.isConnected,
@@ -88,33 +106,25 @@ export const networkAtom = atom('network', () => {
           offlineTimerId = null;
         }
 
+        const wasOffline = store.getState().isOffline;
+
         // Mark as online immediately
-        store.setState({
+        update({
           isOffline: false,
           isConnected: state.isConnected ?? false,
           networkType: state.type,
           isInternetReachable: state.isInternetReachable,
-          showOfflineIndicator: store.getState().showOfflineIndicator, // Keep current indicator state
+          ...(wasOffline ? { showOfflineIndicator: true } : {}),
         });
 
-        // Clear any pending online timer before scheduling a new one
-        if (onlineTimerId) {
-          clearTimeout(onlineTimerId);
-        }
-
-        // Hide indicator with a delay
-        onlineTimerId = setTimeout(() => {
-          store.setState({
-            ...store.getState(),
-            showOfflineIndicator: false,
+        if (wasOffline) {
+          hideIndicatorAfter(ONLINE_INDICATOR_DURATION);
+          logger().info('Network', 'Device came online', {
+            type: state.type,
+            isConnected: state.isConnected,
+            isInternetReachable: state.isInternetReachable,
           });
-        }, ONLINE_INDICATOR_DEBOUNCE_DELAY);
-
-        logger().info('Network', 'Device came online', {
-          type: state.type,
-          isConnected: state.isConnected,
-          isInternetReachable: state.isInternetReachable,
-        });
+        }
       }
     });
 
@@ -125,9 +135,9 @@ export const networkAtom = atom('network', () => {
         clearTimeout(offlineTimerId);
         offlineTimerId = null;
       }
-      if (onlineTimerId) {
-        clearTimeout(onlineTimerId);
-        onlineTimerId = null;
+      if (indicatorTimerId) {
+        clearTimeout(indicatorTimerId);
+        indicatorTimerId = null;
       }
     };
   }, []);

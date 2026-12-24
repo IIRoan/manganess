@@ -5,8 +5,14 @@ import {
   removeBookmarkKeyFromIndex,
 } from './bookmarkService';
 import { fetchMangaDetails } from './mangaFireService';
-import { resolveStoredMangaId } from './mangaIdMigrationService';
+import {
+  resolveStoredMangaId,
+  type StoredMangaIdResolution,
+} from './mangaIdMigrationService';
 import { imageCache } from './CacheImages';
+import { markLibraryDataChanged } from './appLibraryRefreshService';
+import { mangaIdFromRecordKey } from './bookmarkIndex';
+import { offlineCacheService } from './offlineCacheService';
 import { logger } from '@/utils/logger';
 import {
   readStoredSettings,
@@ -362,8 +368,25 @@ export async function setOnboardingCompleted(
   });
 }
 
+const DOWNLOAD_INDEX_KEY = 'chapter_downloads_metadata';
+
+/**
+ * The AniList login and the bookkeeping of files on this phone. People share
+ * backups and restore them on other phones, so these never travel along.
+ */
+const DEVICE_ONLY_KEYS = [
+  'anilist_auth',
+  DOWNLOAD_INDEX_KEY,
+  'download_usage_stats',
+  'download_queue',
+  'download_manager_paused_contexts',
+  'image_cache_metadata',
+];
+
 export async function exportAppData() {
-  const allKeys = await AsyncStorage.getAllKeys();
+  const allKeys = (await AsyncStorage.getAllKeys()).filter(
+    (key) => !DEVICE_ONLY_KEYS.includes(key)
+  );
   const allPairs = await AsyncStorage.multiGet(allKeys);
   const exportData: Record<string, any> = {};
 
@@ -380,17 +403,53 @@ export async function exportAppData() {
   return exportData;
 }
 
-export async function importAppData(data: Record<string, any>) {
-  await AsyncStorage.clear();
-  const pairs: [string, string][] = Object.entries(data).map(([key, value]) => [
-    key,
-    typeof value === 'string' ? value : JSON.stringify(value),
-  ]);
+export function assertAppBackup(
+  data: unknown
+): asserts data is Record<string, any> {
+  const isBackup =
+    data !== null &&
+    typeof data === 'object' &&
+    !Array.isArray(data) &&
+    Object.keys(data).some(
+      (key) =>
+        key === 'app_settings' ||
+        key.startsWith('bookmark') ||
+        mangaIdFromRecordKey(key) !== null
+    ) &&
+    Array.isArray((data as Record<string, any>).bookmarkKeys ?? []);
+  if (!isBackup) {
+    throw new Error('This file is not a MangaNess backup');
+  }
+}
+
+/** Forget everything read from storage before it was replaced. */
+async function onStorageReplaced() {
+  offlineCacheService.invalidateMemoryCache();
+  await markLibraryDataChanged();
+}
+
+export async function importAppData(data: unknown) {
+  assertAppBackup(data);
+  const pairs = Object.entries(data)
+    .filter(([key]) => !DEVICE_ONLY_KEYS.includes(key))
+    .map(([key, value]): [string, string] => [
+      key,
+      typeof value === 'string' ? value : JSON.stringify(value),
+    ]);
+  const staleKeys = (await AsyncStorage.getAllKeys()).filter(
+    (key) => !Object.hasOwn(data, key) && !DEVICE_ONLY_KEYS.includes(key)
+  );
+  // Write first: a full disk must not leave the user with neither library.
   await AsyncStorage.multiSet(pairs);
+  // Without its index, the download service lists what is really on disk. That
+  // also repairs an index that an older version took over from another phone.
+  await AsyncStorage.multiRemove([...staleKeys, DOWNLOAD_INDEX_KEY]);
+  await onStorageReplaced();
 }
 
 export async function clearAppData() {
   await AsyncStorage.clear();
+  await onStorageReplaced();
 }
 
 export async function refreshMangaImages(): Promise<{
@@ -399,38 +458,39 @@ export async function refreshMangaImages(): Promise<{
 }> {
   try {
     const allKeys = await AsyncStorage.getAllKeys();
-    const mangaKeys = allKeys.filter((key) => key.startsWith('manga_'));
+    const mangaIds = allKeys
+      .map(mangaIdFromRecordKey)
+      .filter((id): id is string => id !== null);
     let updatedCount = 0;
 
     // Clear the image cache before starting refresh
     await imageCache.clearCache();
 
-    for (const key of mangaKeys) {
-      const mangaId = key.replace('manga_', '');
-      const mangaData = await getMangaData(mangaId);
-
-      if (mangaData) {
-        try {
-          const newMangaDetails = await fetchMangaDetails(mangaId, {
-            force: true,
+    for (const mangaId of mangaIds) {
+      try {
+        const newMangaDetails = await fetchMangaDetails(mangaId, {
+          force: true,
+          maxChapterPages: 1,
+        });
+        // Read after the slow request, or chapters read meanwhile get lost.
+        const mangaData = newMangaDetails?.bannerImage
+          ? await getMangaData(mangaId)
+          : null;
+        if (mangaData) {
+          await setMangaData({
+            ...mangaData,
+            bannerImage: newMangaDetails.bannerImage,
           });
-          if (newMangaDetails?.bannerImage) {
-            await setMangaData({
-              ...mangaData,
-              bannerImage: newMangaDetails.bannerImage,
-              lastUpdated: Date.now(),
-            });
-            updatedCount++;
-          }
-        } catch (error) {
-          logger().error('Service', 'Error updating manga', { mangaId, error });
+          updatedCount++;
         }
+      } catch (error) {
+        logger().error('Service', 'Error updating manga', { mangaId, error });
       }
     }
 
     return {
       success: true,
-      message: `Updated images for ${updatedCount} manga out of ${mangaKeys.length} total`,
+      message: `Updated images for ${updatedCount} manga out of ${mangaIds.length} total`,
     };
   } catch (error) {
     logger().error('Service', 'Error refreshing manga images', { error });
@@ -462,6 +522,9 @@ export async function migrateToNewStorage(): Promise<{
     let remappedCount = 0;
     let localOnlyCount = 0;
     let failedCount = 0;
+    // The app waits behind an overlay here, so an unreachable site gets one
+    // try. The startup migration looks up new links for old IDs later.
+    let siteReachable = true;
 
     for (const bookmarkKey of bookmarkKeys) {
       const legacyId = bookmarkKey.replace('bookmark_', '');
@@ -481,10 +544,12 @@ export async function migrateToNewStorage(): Promise<{
         const localTitle = title?.[1] || '';
         const localImage = imageUrl?.[1] || '';
 
-        const resolution = await resolveStoredMangaId(
-          legacyId,
-          localTitle || undefined
-        );
+        const resolution: StoredMangaIdResolution = siteReachable
+          ? await resolveStoredMangaId(legacyId, localTitle || undefined)
+          : { action: 'local_only', id: legacyId };
+        if (resolution.action === 'local_only' && resolution.lookupFailed) {
+          siteReachable = false;
+        }
 
         let targetId = legacyId;
         let mangaTitle = localTitle;
@@ -499,6 +564,8 @@ export async function migrateToNewStorage(): Promise<{
           mangaTitle = resolution.title || mangaTitle;
           bannerImage = resolution.bannerImage || bannerImage;
           remappedCount++;
+        } else if (!siteReachable) {
+          localOnlyCount++;
         } else {
           try {
             const mangaDetails = await fetchMangaDetails(legacyId);
@@ -513,16 +580,20 @@ export async function migrateToNewStorage(): Promise<{
           }
         }
 
+        // An interrupted run, or the new link, may already have an entry.
+        const existing = await getMangaData(targetId);
         await setMangaData({
+          ...existing,
           id: targetId,
           title: mangaTitle,
           bannerImage,
-          bookmarkStatus: (bookmarkStatus?.[1] as any) || null,
-          readChapters,
+          bookmarkStatus:
+            existing?.bookmarkStatus || (bookmarkStatus?.[1] as any) || null,
+          readChapters: Array.from(
+            new Set([...(existing?.readChapters ?? []), ...readChapters])
+          ),
           lastReadChapter:
-            readChapters.length > 0
-              ? readChapters[readChapters.length - 1]
-              : undefined,
+            existing?.lastReadChapter ?? readChapters[readChapters.length - 1],
           lastUpdated: Date.now(),
         });
 

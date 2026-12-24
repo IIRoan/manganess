@@ -385,11 +385,6 @@ jest.mock('@/services/offlineCacheService', () => {
         });
         return entries;
       }),
-      cacheSearchResults: jest.fn(),
-      getCachedSearchResults: jest.fn(async () => null),
-      getAllCachedSearchResults: jest.fn(async () => ({})),
-      cacheHomeData: jest.fn(),
-      getCachedHomeData: jest.fn(async () => null),
       clearAllCache: jest.fn(async () => {
         mockOfflineCacheStore.clear();
         mockOfflineHeaderStore.clear();
@@ -399,8 +394,6 @@ jest.mock('@/services/offlineCacheService', () => {
         bookmarkedCount: Array.from(mockOfflineCacheStore.values()).filter(
           (entry: any) => entry.isBookmarked
         ).length,
-        searchQueriesCount: 0,
-        hasHomeData: false,
         totalSizeEstimate: '0 B',
       })),
     },

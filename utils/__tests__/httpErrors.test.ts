@@ -79,6 +79,13 @@ describe('httpErrors', () => {
     });
   });
 
+  it('does not read a status code out of an id in the message', () => {
+    const error = new Error('No pages found for chapter 6429403404');
+    expect(isRateLimitError(error)).toBe(false);
+    expect(isForbiddenError(error)).toBe(false);
+    expect(isNotFoundError(error)).toBe(false);
+  });
+
   describe('getApiRetryDelayMs', () => {
     it('uses longer delays for rate limits', () => {
       expect(getApiRetryDelayMs({ response: { status: 429 } }, 1)).toBe(5000);
@@ -118,6 +125,20 @@ describe('httpErrors', () => {
 
     afterEach(() => {
       jest.useRealTimers();
+    });
+
+    it('gives up instead of holding the request for an hour-long Retry-After', async () => {
+      const error429 = {
+        response: { status: 429, headers: { 'retry-after': '3600' } },
+      };
+      const operation = jest.fn().mockRejectedValue(error429);
+      const onSettled = jest.fn();
+
+      void withApiRetry(operation).catch(onSettled);
+      await jest.advanceTimersByTimeAsync(60_000);
+
+      expect(onSettled).toHaveBeenCalledWith(error429);
+      expect(operation).toHaveBeenCalledTimes(1);
     });
 
     it('retries intermittent 403 errors then succeeds', async () => {

@@ -9,6 +9,7 @@ import {
 } from './mangaMappingService';
 
 const ANILIST_API_URL = 'https://graphql.anilist.co';
+const MAX_RATE_LIMIT_WAITS = 3;
 
 interface AnilistManga {
   id: number;
@@ -17,6 +18,8 @@ interface AnilistManga {
     english: string;
     native: string;
   };
+  /** The user's own entry; only returned to a signed-in request. */
+  mediaListEntry?: { status: string; progress: number } | null;
 }
 
 export const isLoggedInToAniList = async (): Promise<boolean> => {
@@ -43,11 +46,20 @@ async function makeGraphQLRequest(
     headers['Authorization'] = `Bearer ${accessToken}`;
   }
 
-  const response = await fetch(ANILIST_API_URL, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ query, variables }),
-  });
+  let response: Response;
+  for (let waits = 0; ; waits++) {
+    response = await fetch(ANILIST_API_URL, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ query, variables }),
+    });
+    if (response.status !== 429 || waits >= MAX_RATE_LIMIT_WAITS) break;
+    // AniList allows a set number of requests per minute.
+    const seconds = Number(response.headers.get('Retry-After')) || 60;
+    await new Promise((resolve) =>
+      setTimeout(resolve, Math.min(seconds, 60) * 1000)
+    );
+  }
 
   const data = await response.json();
   if (data.errors) {
@@ -57,7 +69,8 @@ async function makeGraphQLRequest(
 }
 
 export async function searchAnilistMangaByName(
-  name: string
+  name: string,
+  accessToken?: string
 ): Promise<AnilistManga | null> {
   const query = `
     query ($search: String) {
@@ -68,6 +81,10 @@ export async function searchAnilistMangaByName(
           english
           native
         }
+        mediaListEntry {
+          status
+          progress
+        }
       }
     }
   `;
@@ -75,7 +92,7 @@ export async function searchAnilistMangaByName(
   const variables = { search: name };
 
   try {
-    const data = await makeGraphQLRequest(query, variables);
+    const data = await makeGraphQLRequest(query, variables, accessToken);
     return data.Media || null;
   } catch (error) {
     console.error('Error searching AniList:', error);
@@ -229,6 +246,7 @@ export async function syncAllMangaWithAniList(): Promise<string[]> {
     }
 
     const bookmarkKeys = JSON.parse(bookmarkKeysString);
+    const accessToken = (await getAuthData())?.accessToken;
     const results: string[] = [];
     let successCount = 0;
     let failureCount = 0;
@@ -259,7 +277,10 @@ export async function syncAllMangaWithAniList(): Promise<string[]> {
         let retries = 3;
         while (retries > 0 && !anilistManga) {
           try {
-            anilistManga = await searchAnilistMangaByName(decodedTitle);
+            anilistManga = await searchAnilistMangaByName(
+              decodedTitle,
+              accessToken
+            );
             if (!anilistManga && retries > 1) {
               debug(`Retry ${4 - retries} for ${decodedTitle}`);
               await new Promise((resolve) => setTimeout(resolve, 1000));
@@ -285,13 +306,20 @@ export async function syncAllMangaWithAniList(): Promise<string[]> {
             'On Hold': 'PAUSED',
           }[mangaData.bookmarkStatus] || 'PLANNING';
 
-        const progress = mangaData.readChapters.length;
+        // Chapters read elsewhere are not in this app; never take them back.
+        const entry = anilistManga.mediaListEntry;
+        const progress = Math.max(
+          mangaData.readChapters.length,
+          entry?.progress ?? 0
+        );
 
         debug(`Updating status for ${decodedTitle}`, {
           anilistStatus,
           progress,
         });
-        await updateMangaStatus(anilistManga.id, anilistStatus, progress);
+        if (entry?.status !== anilistStatus || entry.progress !== progress) {
+          await updateMangaStatus(anilistManga.id, anilistStatus, progress);
+        }
 
         // Save the mapping for future use
         await saveMangaMapping(id, anilistManga.id, decodedTitle);

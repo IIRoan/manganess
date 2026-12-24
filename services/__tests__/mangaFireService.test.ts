@@ -392,6 +392,36 @@ describe('mangaFireService', () => {
   });
 
   describe('fetchMangaDetails', () => {
+    it('shows a chapter released since the last load when the user refreshes', async () => {
+      const screenOptions = {
+        shouldCancel: () => false,
+        onPartial: jest.fn(),
+        onChapterPagination: jest.fn(),
+      };
+      mockMangaApiGet();
+      await fetchMangaDetails('test-manga');
+      await fetchMangaDetails('test-manga', screenOptions);
+
+      mockMangaApiGet({
+        chapters: {
+          items: [
+            { id: 5438731, number: 2, createdAt: 1704153600 },
+            ...sampleApiChapters.items,
+          ],
+          meta: { hasNext: false },
+        },
+      });
+      const refreshed = await fetchMangaDetails('test-manga', {
+        ...screenOptions,
+        force: true,
+      });
+
+      expect(refreshed.chapters.map((chapter) => chapter.number)).toEqual([
+        '2',
+        '1',
+      ]);
+    });
+
     it('throws error for empty ID', async () => {
       await expect(fetchMangaDetails('')).rejects.toThrow(
         'Manga ID is required'
@@ -739,6 +769,53 @@ describe('mangaFireService', () => {
       ).toBe(true);
     });
 
+    it('stops looking for a synopsis once the reader left the page', async () => {
+      jest.useFakeTimers();
+      let left = false;
+      mockedAxios.get.mockImplementation((url: string) => {
+        if (url.endsWith('/titles/left1')) {
+          left = true;
+          return Promise.reject({
+            message: 'Request failed with status code 404',
+            response: { status: 404 },
+          });
+        }
+        return Promise.resolve({ status: 200, data: { items: [] } });
+      });
+      const fetchDocument = jest
+        .spyOn(mangaFireVrfBridge, 'fetchDocument')
+        .mockResolvedValue({ status: 200, data: '' });
+      const onPartial = jest.fn();
+
+      const pending = fetchMangaDetails('left1', {
+        maxChapterPages: 1,
+        fallbackDetails: {
+          id: 'left1',
+          title: 'Left Early',
+          alternativeTitle: '',
+          status: '',
+          description: '',
+          author: [],
+          published: '',
+          genres: [],
+          rating: '',
+          reviewCount: '',
+          bannerImage: '',
+          chapters: [],
+        },
+        shouldCancel: () => left,
+        onPartial,
+      });
+      await jest.runAllTimersAsync();
+      await pending;
+      jest.useRealTimers();
+
+      const urls = mockedAxios.get.mock.calls.map(([url]) => url);
+      expect(urls.filter((url) => url.endsWith('/titles'))).toEqual([]);
+      expect(fetchDocument).not.toHaveBeenCalled();
+      fetchDocument.mockRestore();
+    });
+
     it('stops waiting on the header when title JSON and HTML recovery both fail', async () => {
       jest.useFakeTimers();
       mockedAxios.get.mockImplementation((url: string) => {
@@ -919,6 +996,31 @@ describe('mangaFireService', () => {
           readChapters: expect.arrayContaining(['1', '2']),
           lastReadChapter: '2',
         })
+      );
+    });
+
+    it('keeps a usable last chapter when one has no number', async () => {
+      getMangaData.mockResolvedValue({
+        id: 'manga1',
+        title: 'Test',
+        readChapters: ['Oneshot', '4'],
+        bookmarkStatus: 'Reading',
+      });
+
+      await markChapterAsRead('manga1', '5', 'Test Manga');
+      expect(setMangaData).toHaveBeenLastCalledWith(
+        expect.objectContaining({ lastReadChapter: '5' })
+      );
+
+      getMangaData.mockResolvedValue({
+        id: 'manga1',
+        title: 'Test',
+        readChapters: [],
+        bookmarkStatus: null,
+      });
+      await markChapterAsRead('manga1', 'Oneshot', 'Test Manga');
+      expect(setMangaData).toHaveBeenLastCalledWith(
+        expect.objectContaining({ lastReadChapter: 'Oneshot' })
       );
     });
 

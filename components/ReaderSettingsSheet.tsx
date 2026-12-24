@@ -415,14 +415,18 @@ export default function ReaderSettingsSheet({
                           <Ionicons
                             name={option.icon}
                             size={18}
-                            color={isActive ? '#FFFFFF' : colors.tabIconDefault}
+                            color={
+                              isActive
+                                ? colors.onPrimary
+                                : colors.tabIconDefault
+                            }
                           />
                           <Text
                             style={[
                               styles.segmentText,
                               {
                                 color: isActive
-                                  ? '#FFFFFF'
+                                  ? colors.onPrimary
                                   : colors.tabIconDefault,
                               },
                             ]}
@@ -464,7 +468,9 @@ export default function ReaderSettingsSheet({
                         style={[
                           styles.segmentText,
                           {
-                            color: isActive ? '#FFFFFF' : colors.tabIconDefault,
+                            color: isActive
+                              ? colors.onPrimary
+                              : colors.tabIconDefault,
                           },
                         ]}
                       >
@@ -498,7 +504,9 @@ export default function ReaderSettingsSheet({
                         style={[
                           styles.segmentText,
                           {
-                            color: isActive ? '#FFFFFF' : colors.tabIconDefault,
+                            color: isActive
+                              ? colors.onPrimary
+                              : colors.tabIconDefault,
                           },
                         ]}
                       >
@@ -531,7 +539,9 @@ export default function ReaderSettingsSheet({
                         style={[
                           styles.segmentText,
                           {
-                            color: isActive ? '#FFFFFF' : colors.tabIconDefault,
+                            color: isActive
+                              ? colors.onPrimary
+                              : colors.tabIconDefault,
                           },
                         ]}
                       >
@@ -603,8 +613,8 @@ export default function ReaderSettingsSheet({
                 <Switch
                   value={keepHeaderVisible}
                   onValueChange={onKeepHeaderVisibleChange}
-                  trackColor={{ false: colors.border, true: primary + '88' }}
-                  thumbColor={keepHeaderVisible ? primary : colors.card}
+                  trackColor={{ false: colors.tabIconDefault, true: primary }}
+                  thumbColor="#FFFFFF"
                   accessibilityLabel="Toggle sticky header"
                 />
               </View>
@@ -669,7 +679,7 @@ const getStyles = (colors: typeof Colors.light) =>
     sectionLabel: {
       fontSize: 13,
       fontWeight: '600',
-      color: colors.text + '99',
+      color: colors.secondaryText,
       marginBottom: 8,
       textTransform: 'uppercase',
       letterSpacing: 0.4,
@@ -679,7 +689,8 @@ const getStyles = (colors: typeof Colors.light) =>
     },
     segmentRow: {
       flexDirection: 'row',
-      backgroundColor: colors.background,
+      borderWidth: 1,
+      borderColor: colors.border,
       borderRadius: 10,
       padding: 4,
       gap: 4,
@@ -700,7 +711,7 @@ const getStyles = (colors: typeof Colors.light) =>
       marginTop: 8,
       fontSize: 13,
       lineHeight: 18,
-      color: colors.text + '80',
+      color: colors.secondaryText,
     },
     backgroundOption: {
       flex: 1,

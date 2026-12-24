@@ -7,7 +7,6 @@ import {
   useColorScheme,
   Image,
   Switch,
-  Platform,
   ActivityIndicator,
   LayoutChangeEvent,
 } from 'react-native';
@@ -43,8 +42,8 @@ import Reanimated, {
   FadeInDown,
   interpolate,
   runOnJS,
+  useAnimatedReaction,
   useAnimatedStyle,
-  useDerivedValue,
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
@@ -222,9 +221,7 @@ export default function SettingsScreen() {
   const readerIsAnimating = useSharedValue(false);
   const readerStartX = useSharedValue(0);
   const readerPageIndex = useSharedValue(0);
-  const [selectedColor, setSelectedColor] = useState<string>(
-    accentColor || colors.primary
-  );
+  const selectedColor = accentColor || colors.primary;
 
   const themeOptions: ThemeOption[] = [
     { label: 'Light', value: 'light', icon: 'sunny-outline' },
@@ -237,12 +234,7 @@ export default function SettingsScreen() {
     loadDefaultLayoutSetting();
     checkLoginStatus();
     void getDisabledSourceIds().then(setDisabledSourceIds);
-
-    // Update selected color when accentColor changes
-    if (accentColor) {
-      setSelectedColor(accentColor);
-    }
-  }, [accentColor]);
+  }, []);
 
   // Reload reader profiles whenever Settings is focused so changes from the
   // in-reader drawer stay in sync with this screen.
@@ -410,15 +402,17 @@ export default function SettingsScreen() {
     setReaderProfileTab((current) => (current === next ? current : next));
   }, []);
 
-  useDerivedValue(() => {
-    const width = readerPagerWidthSV.value;
-    if (width <= 0) return;
-    const idx = Math.max(
-      0,
-      Math.min(1, Math.round(-readerTranslateX.value / width))
-    );
-    runOnJS(syncReaderProfileTab)(idx);
-  });
+  useAnimatedReaction(
+    () => {
+      const width = readerPagerWidthSV.value;
+      return width > 0 && -readerTranslateX.value / width >= 0.5 ? 1 : 0;
+    },
+    (idx, previousIdx) => {
+      if (idx !== previousIdx) {
+        runOnJS(syncReaderProfileTab)(idx);
+      }
+    }
+  );
 
   const goToReaderProfileIndex = useCallback(
     (index: number) => {
@@ -595,13 +589,17 @@ export default function SettingsScreen() {
                     <Ionicons
                       name={option.icon}
                       size={18}
-                      color={isActive ? '#FFFFFF' : colors.tabIconDefault}
+                      color={
+                        isActive ? colors.onPrimary : colors.tabIconDefault
+                      }
                     />
                     <Text
                       style={[
                         styles.readingModeSegmentText,
                         {
-                          color: isActive ? '#FFFFFF' : colors.tabIconDefault,
+                          color: isActive
+                            ? colors.onPrimary
+                            : colors.tabIconDefault,
                         },
                       ]}
                       numberOfLines={1}
@@ -654,7 +652,9 @@ export default function SettingsScreen() {
                   style={[
                     styles.segmentText,
                     {
-                      color: isActive ? '#FFFFFF' : colors.tabIconDefault,
+                      color: isActive
+                        ? colors.onPrimary
+                        : colors.tabIconDefault,
                     },
                   ]}
                 >
@@ -692,7 +692,9 @@ export default function SettingsScreen() {
                   style={[
                     styles.segmentText,
                     {
-                      color: isActive ? '#FFFFFF' : colors.tabIconDefault,
+                      color: isActive
+                        ? colors.onPrimary
+                        : colors.tabIconDefault,
                     },
                   ]}
                 >
@@ -726,7 +728,9 @@ export default function SettingsScreen() {
                   style={[
                     styles.segmentText,
                     {
-                      color: isActive ? '#FFFFFF' : colors.tabIconDefault,
+                      color: isActive
+                        ? colors.onPrimary
+                        : colors.tabIconDefault,
                     },
                   ]}
                 >
@@ -770,7 +774,7 @@ export default function SettingsScreen() {
                         option.value === 'default'
                           ? colors.background
                           : option.swatch,
-                      borderColor: isActive ? '#FFFFFF' : colors.border,
+                      borderColor: isActive ? colors.onPrimary : colors.border,
                     },
                   ]}
                 />
@@ -778,7 +782,9 @@ export default function SettingsScreen() {
                   style={[
                     styles.readingModeSegmentText,
                     {
-                      color: isActive ? '#FFFFFF' : colors.tabIconDefault,
+                      color: isActive
+                        ? colors.onPrimary
+                        : colors.tabIconDefault,
                     },
                   ]}
                 >
@@ -804,8 +810,8 @@ export default function SettingsScreen() {
                 updateReaderProfile(profile, { keepHeaderVisible: value })
               }
               trackColor={{
-                false: colors.border,
-                true: primary + '88',
+                false: colors.tabIconDefault,
+                true: primary,
               }}
               thumbColor="#FFFFFF"
               style={styles.toggleSwitch}
@@ -885,12 +891,13 @@ export default function SettingsScreen() {
   const handleSyncAllManga = async () => {
     try {
       setIsSyncing(true);
-      await syncAllMangaWithAniList();
+      const [summary = 'Nothing to sync'] = await syncAllMangaWithAniList();
+      const allSynced = summary.endsWith(' 0 failed');
       showToast({
-        message: 'Manga synced with AniList successfully!',
-        type: 'success',
-        icon: 'checkmark-circle',
-        duration: 2500,
+        message: summary,
+        type: allSynced ? 'success' : 'warning',
+        icon: allSynced ? 'checkmark-circle' : 'warning',
+        duration: 3000,
       });
     } catch (error) {
       logger().error('Service', 'Error syncing manga', { error });
@@ -905,7 +912,6 @@ export default function SettingsScreen() {
   };
 
   const handleColorSelected = (color: string) => {
-    setSelectedColor(color);
     setAccentColor(color);
     setColorPickerVisible(false);
   };
@@ -916,7 +922,6 @@ export default function SettingsScreen() {
 
   const handleResetAccentColor = () => {
     setAccentColor(undefined);
-    setSelectedColor(colors.primary);
     showToast({
       message: 'Accent color reset to default',
       type: 'success',
@@ -981,12 +986,16 @@ export default function SettingsScreen() {
                   },
                 ]}
                 onPress={() => handleLayoutChange('list')}
+                accessibilityRole="button"
+                accessibilityState={{ selected: defaultLayout === 'list' }}
               >
                 <Ionicons
                   name="list"
                   size={20}
                   color={
-                    defaultLayout === 'list' ? '#FFFFFF' : colors.tabIconDefault
+                    defaultLayout === 'list'
+                      ? colors.onPrimary
+                      : colors.tabIconDefault
                   }
                 />
                 <Text
@@ -996,7 +1005,7 @@ export default function SettingsScreen() {
                     {
                       color:
                         defaultLayout === 'list'
-                          ? '#FFFFFF'
+                          ? colors.onPrimary
                           : colors.tabIconDefault,
                     },
                   ]}
@@ -1012,12 +1021,16 @@ export default function SettingsScreen() {
                   },
                 ]}
                 onPress={() => handleLayoutChange('grid')}
+                accessibilityRole="button"
+                accessibilityState={{ selected: defaultLayout === 'grid' }}
               >
                 <Ionicons
                   name="grid"
                   size={20}
                   color={
-                    defaultLayout === 'grid' ? '#FFFFFF' : colors.tabIconDefault
+                    defaultLayout === 'grid'
+                      ? colors.onPrimary
+                      : colors.tabIconDefault
                   }
                 />
                 <Text
@@ -1027,7 +1040,7 @@ export default function SettingsScreen() {
                     {
                       color:
                         defaultLayout === 'grid'
-                          ? '#FFFFFF'
+                          ? colors.onPrimary
                           : colors.tabIconDefault,
                     },
                   ]}
@@ -1066,7 +1079,9 @@ export default function SettingsScreen() {
                       style={[
                         styles.readerProfileTabText,
                         {
-                          color: isActive ? '#FFFFFF' : colors.tabIconDefault,
+                          color: isActive
+                            ? colors.onPrimary
+                            : colors.tabIconDefault,
                         },
                       ]}
                     >
@@ -1114,8 +1129,8 @@ export default function SettingsScreen() {
                   value={showReaderSettingsButton}
                   onValueChange={handleShowReaderSettingsButtonChange}
                   trackColor={{
-                    false: colors.border,
-                    true: (accentColor || colors.primary) + '88',
+                    false: colors.tabIconDefault,
+                    true: accentColor || colors.primary,
                   }}
                   thumbColor="#FFFFFF"
                   style={styles.toggleSwitch}
@@ -1137,6 +1152,8 @@ export default function SettingsScreen() {
                 theme === option.value && styles.activeOption,
               ]}
               onPress={() => handleThemeChange(option.value)}
+              accessibilityRole="button"
+              accessibilityState={{ selected: theme === option.value }}
             >
               <Ionicons
                 name={option.icon as keyof typeof Ionicons.glyphMap}
@@ -1160,6 +1177,7 @@ export default function SettingsScreen() {
           <TouchableOpacity
             style={[styles.option, { borderBottomWidth: 0 }]}
             onPress={() => setColorPickerVisible(true)}
+            accessibilityRole="button"
           >
             <Ionicons
               name="color-palette-outline"
@@ -1181,6 +1199,7 @@ export default function SettingsScreen() {
             <TouchableOpacity
               style={[styles.option, { borderBottomWidth: 0, marginTop: 4 }]}
               onPress={handleResetAccentColor}
+              accessibilityRole="button"
             >
               <Ionicons name="refresh-outline" size={24} color={colors.text} />
               <Text style={styles.optionText}>Reset to Default Color</Text>
@@ -1220,8 +1239,8 @@ export default function SettingsScreen() {
                   void handleSourceToggle(source.id, enabled)
                 }
                 trackColor={{
-                  false: colors.border,
-                  true: (accentColor || colors.primary) + '88',
+                  false: colors.tabIconDefault,
+                  true: accentColor || colors.primary,
                 }}
                 thumbColor="#FFFFFF"
                 style={styles.toggleSwitch}
@@ -1248,6 +1267,7 @@ export default function SettingsScreen() {
               <TouchableOpacity
                 style={styles.option}
                 onPress={handleAniListLogout}
+                accessibilityRole="button"
               >
                 <Ionicons
                   name="log-out-outline"
@@ -1260,16 +1280,21 @@ export default function SettingsScreen() {
                 style={[styles.syncButton, isSyncing && styles.disabledButton]}
                 onPress={handleSyncAllManga}
                 disabled={isSyncing}
+                accessibilityRole="button"
               >
                 <View style={styles.buttonContent}>
-                  <Ionicons name="sync-outline" size={24} color={colors.card} />
+                  <Ionicons
+                    name="sync-outline"
+                    size={24}
+                    color={colors.onPrimary}
+                  />
                   <Text style={styles.syncButtonText}>
                     Sync All Manga with AniList
                   </Text>
                   {isSyncing && (
                     <ActivityIndicator
                       size="small"
-                      color={colors.card}
+                      color={colors.onPrimary}
                       style={styles.spinner}
                     />
                   )}
@@ -1280,11 +1305,12 @@ export default function SettingsScreen() {
             <TouchableOpacity
               style={styles.loginButton}
               onPress={handleAniListLogin}
+              accessibilityRole="button"
             >
               <View style={styles.buttonContent}>
                 <Svg width={24} height={24} viewBox="0 0 24 24">
                   <Path
-                    fill={colors.card}
+                    fill={colors.onPrimary}
                     d="M6.361 2.943 0 21.056h4.942l1.077-3.133H11.4l1.052 3.133H22.9c.71 0 1.1-.392 1.1-1.101V17.53c0-.71-.39-1.101-1.1-1.101h-6.483V4.045c0-.71-.392-1.102-1.101-1.102h-2.422c-.71 0-1.101.392-1.101 1.102v1.064l-.758-2.166zm2.324 5.948 1.688 5.018H7.144z"
                   />
                 </Svg>
@@ -1309,6 +1335,7 @@ export default function SettingsScreen() {
           <TouchableOpacity
             style={styles.option}
             onPress={() => router.push('/downloads')}
+            accessibilityRole="button"
           >
             <Ionicons name="download" size={24} color={colors.text} />
             <Text style={styles.optionText}>Manage Stored Data</Text>
@@ -1386,15 +1413,12 @@ export default function SettingsScreen() {
             <Switch
               value={enableDebugTab}
               onValueChange={toggleEnableDebugTab}
+              accessibilityLabel="Enable debug tab"
               trackColor={{
-                false: colors.border,
+                false: colors.tabIconDefault,
                 true: accentColor || colors.primary,
               }}
-              thumbColor={
-                enableDebugTab && Platform.OS === 'android'
-                  ? '#FFFFFF'
-                  : undefined
-              }
+              thumbColor="#FFFFFF"
             />
           </View>
           <Text style={styles.settingHint}>
@@ -1403,12 +1427,12 @@ export default function SettingsScreen() {
             changing this.
           </Text>
         </Reanimated.View>
+        <Image
+          source={require('@/assets/images/nessie.png')}
+          style={styles.nessieImage}
+          resizeMode="contain"
+        />
       </Reanimated.ScrollView>
-      <Image
-        source={require('@/assets/images/nessie.png')}
-        style={styles.nessieImage}
-        resizeMode="contain"
-      />
     </View>
   );
 }
@@ -1417,7 +1441,7 @@ const getStyles = (colors: typeof Colors.light) =>
   StyleSheet.create({
     container: {
       flex: 1,
-      backgroundColor: colors.card,
+      backgroundColor: colors.background,
     },
     scrollView: {
       flex: 1,
@@ -1474,7 +1498,7 @@ const getStyles = (colors: typeof Colors.light) =>
     },
     readerProfileTabs: {
       flexDirection: 'row',
-      backgroundColor: colors.background,
+      backgroundColor: colors.card,
       borderRadius: 8,
       padding: 4,
       borderWidth: 1,
@@ -1505,7 +1529,7 @@ const getStyles = (colors: typeof Colors.light) =>
     },
     segmentedControl: {
       flexDirection: 'row',
-      backgroundColor: colors.background,
+      backgroundColor: colors.card,
       borderRadius: 8,
       padding: 4,
       borderWidth: 1,
@@ -1542,7 +1566,7 @@ const getStyles = (colors: typeof Colors.light) =>
     },
     settingHint: {
       fontSize: 13,
-      color: colors.text + '99',
+      color: colors.secondaryText,
       marginTop: 8,
       lineHeight: 18,
     },
@@ -1573,7 +1597,7 @@ const getStyles = (colors: typeof Colors.light) =>
       paddingVertical: 12,
       paddingHorizontal: 12,
       borderRadius: 10,
-      backgroundColor: colors.background,
+      backgroundColor: colors.card,
       borderWidth: 1,
       borderColor: colors.border,
     },
@@ -1607,7 +1631,7 @@ const getStyles = (colors: typeof Colors.light) =>
     toggleHint: {
       fontSize: 12,
       lineHeight: 16,
-      color: colors.text + '99',
+      color: colors.secondaryText,
     },
     noteText: {
       fontSize: 14,
@@ -1618,19 +1642,16 @@ const getStyles = (colors: typeof Colors.light) =>
       paddingBottom: 100,
     },
     nessieImage: {
-      position: 'absolute',
-      bottom: 90,
-      left: 20,
+      alignSelf: 'center',
       width: 80,
       height: 80,
-      opacity: 0.8,
       transform: [{ rotate: '-15deg' }],
     },
     userInfo: {
       flexDirection: 'row',
       alignItems: 'center',
       marginBottom: 16,
-      backgroundColor: colors.background,
+      backgroundColor: colors.card,
       padding: 12,
       borderRadius: 12,
     },
@@ -1652,7 +1673,7 @@ const getStyles = (colors: typeof Colors.light) =>
       marginTop: 12,
     },
     loginButtonText: {
-      color: colors.card,
+      color: colors.onPrimary,
       fontSize: 16,
       fontWeight: '600',
       marginLeft: 10,
@@ -1664,7 +1685,7 @@ const getStyles = (colors: typeof Colors.light) =>
       marginTop: 16,
     },
     syncButtonText: {
-      color: colors.card,
+      color: colors.onPrimary,
       fontSize: 16,
       fontWeight: '600',
       marginLeft: 10,

@@ -2,6 +2,7 @@ import { Animated } from 'react-native';
 import { act, render } from '@testing-library/react-native';
 import { usePathname } from 'expo-router';
 
+import { Colors } from '@/constants/Colors';
 import { useOffline } from '@/hooks/useOffline';
 import { OfflineIndicator } from '../OfflineIndicator';
 
@@ -133,7 +134,7 @@ describe('OfflineIndicator', () => {
   });
 
   describe('Styling', () => {
-    it('uses red background when offline', () => {
+    it('stands out from the page when offline', () => {
       mockUseOffline.mockReturnValue({
         showOfflineIndicator: true,
         isOffline: true,
@@ -151,10 +152,10 @@ describe('OfflineIndicator', () => {
         ? style.reduce((acc, s) => ({ ...acc, ...s }), {})
         : style;
 
-      expect(flatStyle.backgroundColor).toBe('#FF6B6B');
+      expect(flatStyle.backgroundColor).toBe(Colors.light.text);
     });
 
-    it('uses green background when back online', () => {
+    it('uses the accent color when back online', () => {
       mockUseOffline.mockReturnValue({
         showOfflineIndicator: true,
         isOffline: false,
@@ -171,10 +172,10 @@ describe('OfflineIndicator', () => {
         ? style.reduce((acc, s) => ({ ...acc, ...s }), {})
         : style;
 
-      expect(flatStyle.backgroundColor).toBe('#4ECDC4');
+      expect(flatStyle.backgroundColor).toBe(Colors.light.primary);
     });
 
-    it('positions indicator below safe area', () => {
+    it('sits above the tab bar, clear of titles', () => {
       mockUseOffline.mockReturnValue({
         showOfflineIndicator: true,
         isOffline: true,
@@ -191,8 +192,8 @@ describe('OfflineIndicator', () => {
         ? style.reduce((acc, s) => ({ ...acc, ...s }), {})
         : style;
 
-      // insets.top (44) + 8
-      expect(flatStyle.top).toBe(52);
+      // insets.bottom (34) + 90
+      expect(flatStyle.bottom).toBe(124);
     });
   });
 

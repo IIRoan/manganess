@@ -41,6 +41,10 @@ jest.mock('../mangaIdMigrationService', () => ({
   resolveStoredMangaId: jest.fn(),
 }));
 
+jest.mock('../offlineCacheService', () => ({
+  offlineCacheService: { invalidateMemoryCache: jest.fn() },
+}));
+
 jest.mock('../CacheImages', () => ({
   imageCache: {
     clearCache: jest.fn(),
@@ -179,6 +183,7 @@ describe('settingsService', () => {
   });
 
   it('exports and imports raw app data', async () => {
+    await AsyncStorage.setItem('app_settings', JSON.stringify({ a: 1 }));
     await AsyncStorage.setItem('foo', JSON.stringify({ a: 1 }));
     await AsyncStorage.setItem('bar', 'baz');
 

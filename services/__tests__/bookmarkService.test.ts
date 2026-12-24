@@ -109,10 +109,13 @@ describe('bookmarkService', () => {
 
   describe('fetchBookmarkStatus', () => {
     it('returns bookmark status and removes bookmarks cleanly', async () => {
-      await AsyncStorage.setItem(
-        'manga_abc',
-        JSON.stringify({ id: 'abc', bookmarkStatus: 'Read' })
-      );
+      const manga = {
+        id: 'abc',
+        bookmarkStatus: 'Read',
+        readChapters: ['1', '2'],
+        lastReadChapter: '2',
+      };
+      await AsyncStorage.setItem('manga_abc', JSON.stringify(manga));
       await AsyncStorage.setItem(
         'bookmarkKeys',
         JSON.stringify(['bookmark_abc'])
@@ -124,7 +127,12 @@ describe('bookmarkService', () => {
       const setIsAlertVisible = jest.fn();
       await removeBookmark('abc', setBookmarkStatus, setIsAlertVisible);
 
-      expect(await AsyncStorage.getItem('manga_abc')).toBeNull();
+      // Only the bookmark goes: the record also holds the reading progress.
+      expect(JSON.parse((await AsyncStorage.getItem('manga_abc'))!)).toEqual({
+        ...manga,
+        bookmarkStatus: null,
+      });
+      expect(await AsyncStorage.getItem('bookmarkKeys')).toBe('[]');
       expect(setBookmarkStatus).toHaveBeenCalledWith(null);
       expect(setIsAlertVisible).toHaveBeenCalledWith(false);
       expect(await AsyncStorage.getItem('bookmarkChanged')).toBe('true');
@@ -205,13 +213,11 @@ describe('bookmarkService', () => {
         handler
       );
       expect(popup.options).toHaveLength(5);
-      expect(popup.title).toContain('Update');
-      expect(popup.title).toContain('Title');
+      expect(popup.title).toBe('Title');
 
       const popupNew = getBookmarkPopupConfig(null, 'Title', handler, handler);
       expect(popupNew.options).toHaveLength(4);
-      expect(popupNew.title).toContain('Bookmark');
-      expect(popupNew.title).toContain('Title');
+      expect(popupNew.title).toBe('Title');
     });
 
     it('includes all bookmark status options', () => {
@@ -235,7 +241,7 @@ describe('bookmarkService', () => {
       );
 
       const optionTexts = popup.options.map((o: any) => o.text);
-      expect(optionTexts).toContain('Unbookmark');
+      expect(optionTexts).toContain('Remove bookmark');
     });
   });
 
@@ -266,6 +272,21 @@ describe('bookmarkService', () => {
       // AniList sync is temporarily disabled
       expect(updateAniListStatus).not.toHaveBeenCalled();
       expect(Alert.alert).not.toHaveBeenCalled();
+    });
+
+    it('stores the last read chapter along with the progress', async () => {
+      await saveBookmark(
+        'm1',
+        'Reading',
+        { title: 'Series', bannerImage: 'img', chapters: [] },
+        ['1', '3', '2'],
+        jest.fn(),
+        jest.fn(),
+        jest.fn()
+      );
+
+      const saved = await AsyncStorage.getItem('manga_m1');
+      expect(JSON.parse(saved!).lastReadChapter).toBe('3');
     });
 
     it('prompts when marking series as read', async () => {
@@ -379,34 +400,21 @@ describe('bookmarkService', () => {
       expect(parsed.lastNotifiedChapter).toBe('5');
     });
 
-    it('handles marking as Read with no chapters (empty chapters array)', async () => {
+    it('does not offer to mark chapters as read when there are none', async () => {
       const setBookmarkStatus = jest.fn();
-      const setIsAlertVisible = jest.fn();
-      const setReadChapters = jest.fn();
-
-      const mangaDetails = {
-        title: 'Series',
-        bannerImage: 'img',
-        chapters: [],
-      };
 
       await saveBookmark(
         'm6',
         'Read',
-        mangaDetails,
+        { title: 'Series', bannerImage: 'img', chapters: [] },
         [],
         setBookmarkStatus,
-        setIsAlertVisible,
-        setReadChapters
+        jest.fn(),
+        jest.fn()
       );
 
-      expect(Alert.alert).toHaveBeenCalled();
-      const args = (Alert.alert as jest.Mock).mock.calls[0];
-      const options = args[2];
-
-      // Press "Yes" - should handle empty chapters gracefully
-      await options[1].onPress();
-      expect(setReadChapters).not.toHaveBeenCalled();
+      expect(setBookmarkStatus).toHaveBeenCalledWith('Read');
+      expect(Alert.alert).not.toHaveBeenCalled();
     });
 
     it('handles marking as Read with null mangaDetails', async () => {
@@ -533,7 +541,7 @@ describe('bookmarkService', () => {
       expect(config).toBeNull();
     });
 
-    it('does nothing when manga data does not exist', async () => {
+    it('creates the record when manga data does not exist', async () => {
       const setReadChapters = jest.fn();
       const onSuccess = jest.fn();
 
@@ -550,9 +558,11 @@ describe('bookmarkService', () => {
 
       await config?.options?.[1]?.onPress?.();
 
-      // setReadChapters should not be called when manga data doesn't exist
-      expect(setReadChapters).not.toHaveBeenCalled();
-      expect(onSuccess).not.toHaveBeenCalled();
+      expect(
+        JSON.parse((await AsyncStorage.getItem('manga_nonexistent'))!)
+      ).toMatchObject({ bookmarkStatus: null, readChapters: ['1', '2'] });
+      expect(setReadChapters).toHaveBeenCalledWith(['1', '2']);
+      expect(onSuccess).toHaveBeenCalledWith(2, '2');
     });
 
     it('handles empty mangaDetails.chapters gracefully', async () => {
@@ -869,12 +879,11 @@ describe('bookmarkService', () => {
   });
 
   describe('Error handling', () => {
-    it('handles error in setMangaData gracefully', async () => {
+    it('rejects when setMangaData cannot write', async () => {
       jest
         .spyOn(AsyncStorage, 'setItem')
         .mockRejectedValueOnce(new Error('Storage error'));
 
-      // Should not throw
       await expect(
         setMangaData({
           id: 'error-test',
@@ -884,12 +893,12 @@ describe('bookmarkService', () => {
           bookmarkStatus: 'Reading',
           lastUpdated: Date.now(),
         })
-      ).resolves.not.toThrow();
+      ).rejects.toThrow('Storage error');
     });
 
     it('handles error in removeBookmark gracefully', async () => {
       jest
-        .spyOn(AsyncStorage, 'removeItem')
+        .spyOn(AsyncStorage, 'getItem')
         .mockRejectedValueOnce(new Error('Storage error'));
 
       const setBookmarkStatus = jest.fn();
@@ -952,7 +961,6 @@ describe('bookmarkService', () => {
 
     it('handles saveBookmark error gracefully', async () => {
       // Mock offlineCacheService to throw an error after setMangaData succeeds
-      // This triggers the catch block in saveBookmark since setMangaData swallows its own errors
       const { offlineCacheService } = require('@/services/offlineCacheService');
       offlineCacheService.cacheMangaDetails.mockRejectedValueOnce(
         new Error('Cache error')
@@ -966,7 +974,7 @@ describe('bookmarkService', () => {
       await saveBookmark(
         'error-manga',
         'Reading',
-        { title: 'Test', bannerImage: 'img', chapters: [] },
+        { title: 'Test', bannerImage: 'img', chapters: [{ number: '1' }] },
         [],
         setBookmarkStatus,
         setIsAlertVisible,
@@ -1070,15 +1078,6 @@ describe('bookmarkService', () => {
   });
 
   describe('getBookmarkPopupConfig edge cases', () => {
-    it('truncates long titles', () => {
-      const handler = jest.fn();
-      const longTitle = 'This is a very long title that should be truncated';
-      const popup = getBookmarkPopupConfig(null, longTitle, handler, handler);
-
-      expect(popup.title.length).toBeLessThan(longTitle.length + 20);
-      expect(popup.title).toContain('...');
-    });
-
     it('marks correct option as selected', () => {
       const handler = jest.fn();
       const popup = getBookmarkPopupConfig(
@@ -1113,7 +1112,7 @@ describe('bookmarkService', () => {
       expect(handleSave).toHaveBeenCalledWith('To Read');
 
       const unbookmarkOption = popup.options.find(
-        (o: any) => o.text === 'Unbookmark'
+        (o: any) => o.text === 'Remove bookmark'
       );
       unbookmarkOption?.onPress();
 

@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import {
+  BackHandler,
   View,
   Text,
   TextInput,
@@ -15,7 +16,8 @@ import { Colors } from '@/constants/Colors';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MangaItem } from '@/services/mangaFireService';
 import { fetchTitlesByGenre } from '@/services/mangaFireApi';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
+import StateMessage from '@/components/StateMessage';
 import MangaCard from '@/components/MangaCard';
 import { logger } from '@/utils/logger';
 import { navigateToMangaDetails } from '@/utils/mangaOpenNavigation';
@@ -82,6 +84,8 @@ export default function GenresScreen() {
   const [selectedGenre, setSelectedGenre] = useState<Genre | null>(null);
   const [mangaList, setMangaList] = useState<MangaItem[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const latestRequestRef = useRef(0);
   const [query, setQuery] = useState('');
 
   const filteredGenres = useMemo(() => {
@@ -91,16 +95,21 @@ export default function GenresScreen() {
     return base.filter((g) => g.name.toLowerCase().includes(q));
   }, [query]);
 
-  const fetchGenreManga = async (genre: Genre, isRefresh = false) => {
-    if (!isRefresh) setLoading(true);
+  const fetchGenreManga = async (genre: Genre) => {
+    // A slow answer must not end up under a genre picked later.
+    const request = ++latestRequestRef.current;
+    setLoading(true);
+    setLoadFailed(false);
     try {
       const mangaItems = await fetchTitlesByGenre(genre.slug);
+      if (latestRequestRef.current !== request) return;
       setMangaList(mangaItems);
     } catch (error) {
+      if (latestRequestRef.current !== request) return;
       logger().error('Service', 'Error fetching genre manga', { error });
-      setMangaList([]);
+      setLoadFailed(true);
     } finally {
-      setLoading(false);
+      if (latestRequestRef.current === request) setLoading(false);
     }
   };
 
@@ -109,6 +118,25 @@ export default function GenresScreen() {
     setMangaList([]);
     fetchGenreManga(genre);
   };
+
+  const closeGenre = useCallback(() => {
+    setSelectedGenre(null);
+    setMangaList([]);
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!selectedGenre) return;
+      const backHandler = BackHandler.addEventListener(
+        'hardwareBackPress',
+        () => {
+          closeGenre();
+          return true;
+        }
+      );
+      return () => backHandler.remove();
+    }, [selectedGenre, closeGenre])
+  );
 
   const handleMangaPress = (manga: MangaItem) => {
     navigateToMangaDetails(
@@ -133,6 +161,7 @@ export default function GenresScreen() {
       ]}
       onPress={() => handleGenreSelect(item)}
       activeOpacity={0.7}
+      accessibilityRole="button"
     >
       <View style={[styles.genreColorDot, { backgroundColor: item.color }]} />
       <Text style={[styles.genreText, { color: colors.text }]}>
@@ -167,19 +196,19 @@ export default function GenresScreen() {
             <View style={styles.selectedGenreHeader}>
               <TouchableOpacity
                 style={styles.backButton}
-                onPress={() => {
-                  setSelectedGenre(null);
-                  setMangaList([]);
-                }}
+                onPress={closeGenre}
+                accessibilityRole="button"
+                accessibilityLabel="Go back to genres"
               >
                 <Ionicons name="arrow-back" size={24} color={colors.text} />
               </TouchableOpacity>
-              <Text
+              <View
                 style={[
-                  styles.selectedGenreTitle,
-                  { color: selectedGenre.color },
+                  styles.genreColorDot,
+                  { backgroundColor: selectedGenre.color },
                 ]}
-              >
+              />
+              <Text style={styles.title} numberOfLines={1}>
                 {selectedGenre.name} Manga
               </Text>
             </View>
@@ -191,16 +220,24 @@ export default function GenresScreen() {
                 <Text style={styles.loadingText}>Loading manga...</Text>
               </View>
             ) : (
-              <View style={styles.emptyContainer}>
-                <Ionicons
-                  name="library-outline"
-                  size={64}
-                  color={colors.text}
-                />
-                <Text style={styles.emptyText}>
-                  No manga found for this genre
-                </Text>
-              </View>
+              <StateMessage
+                icon={loadFailed ? 'cloud-offline-outline' : 'library-outline'}
+                title={
+                  loadFailed
+                    ? 'Could not load this genre'
+                    : 'No manga found for this genre'
+                }
+                {...(loadFailed
+                  ? {
+                      message: 'Check your connection and try again.',
+                      action: {
+                        label: 'Try Again',
+                        onPress: () => fetchGenreManga(selectedGenre),
+                      },
+                    }
+                  : {})}
+                style={styles.emptyState}
+              />
             )
           }
           contentContainerStyle={styles.contentContainer}
@@ -225,7 +262,7 @@ export default function GenresScreen() {
               <TouchableOpacity
                 style={styles.backButton}
                 onPress={() => router.push('/')}
-                accessible={true}
+                accessibilityRole="button"
                 accessibilityLabel="Go back to home"
               >
                 <Ionicons name="arrow-back" size={24} color={colors.text} />
@@ -252,7 +289,12 @@ export default function GenresScreen() {
                 style={[styles.searchInput, { color: colors.text }]}
               />
               {query.length > 0 && (
-                <TouchableOpacity onPress={() => setQuery('')}>
+                <TouchableOpacity
+                  onPress={() => setQuery('')}
+                  hitSlop={10}
+                  accessibilityRole="button"
+                  accessibilityLabel="Clear genre search"
+                >
                   <Ionicons
                     name="close-circle-outline"
                     size={18}
@@ -347,11 +389,6 @@ const getStyles = (colors: typeof Colors.light) =>
       borderWidth: 1,
       borderColor: colors.border,
     },
-    selectedGenreTitle: {
-      fontSize: 20,
-      fontWeight: '600',
-      flex: 1,
-    },
     mangaRow: {
       justifyContent: 'space-between',
       marginBottom: 16,
@@ -376,18 +413,7 @@ const getStyles = (colors: typeof Colors.light) =>
       color: colors.text,
       opacity: 0.7,
     },
-    emptyContainer: {
-      flex: 1,
-      justifyContent: 'center',
-      alignItems: 'center',
-      paddingVertical: 60,
-      minHeight: 200,
-    },
-    emptyText: {
-      marginTop: 15,
-      fontSize: 16,
-      color: colors.text,
-      textAlign: 'center',
-      opacity: 0.7,
+    emptyState: {
+      paddingVertical: 80,
     },
   });

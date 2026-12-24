@@ -251,7 +251,7 @@ class DownloadErrorHandler {
       return {
         strategy: RecoveryStrategy.USER_INTERVENTION,
         shouldRetry: false,
-        message: 'Storage is critically full (>95%)',
+        message: `No room for more downloads (${this.formatFileSize(storageContext.totalUsage)} used). Delete some chapters to continue.`,
         requiresUserAction: true,
         suggestedActions: [
           'Delete old downloads manually',

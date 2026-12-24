@@ -5,7 +5,6 @@ import {
   StyleSheet,
   Text,
   TouchableOpacity,
-  SafeAreaView,
   Dimensions,
   Pressable,
   ActivityIndicator,
@@ -14,10 +13,12 @@ import Reanimated, { FadeInDown } from 'react-native-reanimated';
 import {
   Stack,
   useLocalSearchParams,
+  useNavigation,
   useRouter,
   useFocusEffect,
 } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import StateMessage from '@/components/StateMessage';
 import AlertComponent from '@/components/Alert';
 import MangaCard from '@/components/MangaCard';
 import SearchSkeleton from '@/components/SearchSkeleton';
@@ -36,7 +37,6 @@ import { useDebounce } from '@/hooks/useDebounce';
 import { logger } from '@/utils/logger';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useOffline } from '@/hooks/useOffline';
-import { offlineCacheService } from '@/services/offlineCacheService';
 import { replaceBookmark } from '@/services/bookmarkService';
 import { getDefaultLayout } from '@/services/settingsService';
 import { hapticFeedback } from '@/utils/haptics';
@@ -74,6 +74,7 @@ export default function MangaSearchScreen() {
 
   // Router and Input Ref
   const router = useRouter();
+  const navigation = useNavigation();
   const inputRef = useRef<TextInput>(null);
   const [isFocused, setIsFocused] = useState(false);
 
@@ -82,13 +83,11 @@ export default function MangaSearchScreen() {
   const debouncedSearchQuery = useDebounce(searchQuery, 500);
   const [searchResults, setSearchResults] = useState<MangaItem[]>([]);
   const [isLoading, setIsLoading] = useState(false);
-  const [, /* error */ setError] = useState<string | null>(null);
   const inFlightSeqRef = useRef(0);
   const [lastReadChapters, setLastReadChapters] = useState<LastReadChapters>(
     {}
   );
-  const [tokenError, setTokenError] = useState(false);
-  const currentQueryRef = useRef<string | null>(null);
+  const [searchFailed, setSearchFailed] = useState(false);
   const [lastCompletedQuery, setLastCompletedQuery] = useState<string | null>(
     null
   );
@@ -111,6 +110,26 @@ export default function MangaSearchScreen() {
   const normalizedReplacementSourceTitle =
     typeof replacementSourceTitle === 'string' ? replacementSourceTitle : '';
   const isReplacementMode = normalizedReplacementSourceId.length > 0;
+
+  // The tab keeps its params, so without this every later search would still
+  // offer to replace that bookmark.
+  useFocusEffect(
+    useCallback(() => {
+      if (!isReplacementMode) {
+        return;
+      }
+      return () => {
+        if (navigation.isFocused()) {
+          return;
+        }
+        navigation.setParams({
+          query: undefined,
+          replacementSourceId: undefined,
+          replacementSourceTitle: undefined,
+        } as never);
+      };
+    }, [isReplacementMode, navigation])
+  );
 
   // Load layout setting and search history on mount (not on focus to avoid re-animations)
   useEffect(() => {
@@ -180,38 +199,12 @@ export default function MangaSearchScreen() {
     }, [searchQuery])
   );
 
-  // Search when the debounced query changes
-  useEffect(() => {
-    const q = debouncedSearchQuery.trim();
-
-    if (q.length === 0) {
-      setSearchResults([]);
-      setIsLoading(false);
-      setShowHistory(true);
-      setLastCompletedQuery(null);
-      currentQueryRef.current = null;
-      return;
-    }
-
-    if (q.length <= 2) {
-      return;
-    }
-
-    const seq = ++inFlightSeqRef.current;
-    currentQueryRef.current = q;
-    setIsLoading(true);
-    setError(null);
-    setTokenError(false);
-    setShowHistory(false);
-
-    if (isOffline) {
-      setSearchResults([]);
-      setError('You are offline. Connect to internet to search for manga.');
-      setIsLoading(false);
-      return;
-    }
-
-    (async () => {
+  const runSearch = useCallback(
+    async (q: string) => {
+      const seq = ++inFlightSeqRef.current;
+      setIsLoading(true);
+      setSearchFailed(false);
+      setShowHistory(false);
       try {
         const items = await searchManga(q);
         if (inFlightSeqRef.current !== seq) return;
@@ -219,18 +212,48 @@ export default function MangaSearchScreen() {
         setLastCompletedQuery(q.toLowerCase());
         await addSearchHistoryItem(q);
         await loadSearchHistory();
-        await offlineCacheService.cacheSearchResults(q, items);
-      } catch (err) {
+      } catch (error) {
         if (inFlightSeqRef.current !== seq) return;
-        setError('Failed to fetch manga. Please try again.');
-        logger().error('Service', 'Failed to fetch manga', { error: err });
+        setSearchResults([]);
+        setSearchFailed(true);
+        logger().error('Service', 'Failed to fetch manga', { error });
       } finally {
         if (inFlightSeqRef.current === seq) {
           setIsLoading(false);
         }
       }
-    })();
-  }, [debouncedSearchQuery, isOffline, loadSearchHistory]);
+    },
+    [loadSearchHistory]
+  );
+
+  // Search when the debounced query changes
+  useEffect(() => {
+    const q = debouncedSearchQuery.trim();
+
+    // Whatever is still in flight answers an older query.
+    inFlightSeqRef.current++;
+    setIsLoading(false);
+    setSearchFailed(false);
+
+    if (q.length === 0) {
+      setSearchResults([]);
+      setShowHistory(true);
+      setLastCompletedQuery(null);
+      return;
+    }
+
+    if (q.length <= 2) {
+      return;
+    }
+
+    if (isOffline) {
+      setSearchResults([]);
+      setShowHistory(false);
+      return;
+    }
+
+    void runSearch(q);
+  }, [debouncedSearchQuery, isOffline, runSearch]);
 
   // Clear search
   const clearSearch = useCallback(() => {
@@ -238,7 +261,6 @@ export default function MangaSearchScreen() {
     setSearchResults([]);
     setShowHistory(true);
     setLastCompletedQuery(null);
-    currentQueryRef.current = null;
     inFlightSeqRef.current++;
     inputRef.current?.focus();
   }, []);
@@ -346,35 +368,37 @@ export default function MangaSearchScreen() {
     setSearchHistory([]);
   }, []);
 
-  // Fetch last read chapters without blocking the UI; parallelize and cancel on changes
-  useEffect(() => {
-    let cancelled = false;
-    const run = async () => {
-      const ids = searchResults.map((it) => it.id);
-      try {
-        const chapters = await getLastReadChapters(ids);
-        if (cancelled) return;
-        setLastReadChapters(chapters);
-      } catch {
-        // ignore errors here; UI can render without last-read badges
+  // Fetch last read chapters without blocking the UI, again on every return
+  // because the user may just have read one of the results
+  useFocusEffect(
+    useCallback(() => {
+      if (searchResults.length === 0) {
+        return;
       }
-    };
-
-    if (searchResults.length > 0) {
-      run();
-    }
-
-    return () => {
-      cancelled = true;
-    };
-  }, [searchResults]);
+      let cancelled = false;
+      getLastReadChapters(searchResults.map((it) => it.id))
+        .then((chapters) => {
+          if (!cancelled) setLastReadChapters(chapters);
+        })
+        .catch(() => {
+          // UI can render without last-read badges
+        });
+      return () => {
+        cancelled = true;
+      };
+    }, [searchResults])
+  );
 
   // Render function for MangaCard component
   const renderMangaCard = useCallback(
     ({ item, index }: { item: MangaItem; index: number }) => {
+      // Only the first screenful cascades in; later rows must not wait.
+      const entering = FadeInDown.delay(Math.min(index, 10) * 20).springify();
+      const lastRead = lastReadChapters[item.id];
+      const hasStarted = !!lastRead && lastRead !== 'Not started';
       if (layoutMode === 'list') {
         return (
-          <Reanimated.View entering={FadeInDown.delay(index * 20).springify()}>
+          <Reanimated.View entering={entering}>
             <TouchableOpacity
               style={styles.resultItem}
               onPress={() => handleMangaPress(item)}
@@ -386,7 +410,7 @@ export default function MangaSearchScreen() {
                   title={item.title}
                   imageUrl={item.banner}
                   onPress={() => handleMangaPress(item)}
-                  lastReadChapter={lastReadChapters[item.id] || null}
+                  lastReadChapter={hasStarted ? lastRead : null}
                   style={styles.card}
                   context="search"
                   mangaId={item.id}
@@ -396,26 +420,20 @@ export default function MangaSearchScreen() {
                 <Text style={styles.itemTitle} numberOfLines={2}>
                   {item.title}
                 </Text>
-                <View style={styles.itemMetaContainer}>
-                  {lastReadChapters[item.id] ? (
-                    <View style={styles.lastReadBadge}>
-                      <Ionicons name="book" size={12} color={colors.primary} />
-                      <Text style={styles.lastReadText}>
-                        Ch. {lastReadChapters[item.id]}
-                      </Text>
-                    </View>
-                  ) : (
-                    <View style={styles.actionBadge}>
-                      <Text style={styles.actionText}>View Details</Text>
-                      <Ionicons
-                        name="chevron-forward"
-                        size={14}
-                        color={colors.tabIconDefault}
-                      />
-                    </View>
-                  )}
-                </View>
+                {/* "Not started" on every result would drown the ones that are. */}
+                {hasStarted ? (
+                  <View style={styles.lastReadBadge}>
+                    <Ionicons name="book" size={12} color={colors.primary} />
+                    <Text style={styles.lastReadText}>{lastRead}</Text>
+                  </View>
+                ) : null}
               </View>
+              <Ionicons
+                name="chevron-forward"
+                size={20}
+                color={colors.tabIconDefault}
+                style={styles.itemChevron}
+              />
             </TouchableOpacity>
           </Reanimated.View>
         );
@@ -423,16 +441,13 @@ export default function MangaSearchScreen() {
 
       // Grid view render
       return (
-        <Reanimated.View
-          entering={FadeInDown.delay(index * 20).springify()}
-          style={styles.cardWrapperGrid}
-        >
+        <Reanimated.View entering={entering} style={styles.cardWrapperGrid}>
           <MangaCard
             key={item.id}
             title={item.title}
             imageUrl={item.banner}
             onPress={() => handleMangaPress(item)}
-            lastReadChapter={lastReadChapters[item.id] || null}
+            lastReadChapter={hasStarted ? lastRead : null}
             style={styles.card}
             context="search"
             mangaId={item.id}
@@ -471,6 +486,8 @@ export default function MangaSearchScreen() {
           onPress={() => handleHistoryItemDelete(item.query)}
           hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
           style={styles.historyDeleteButton}
+          accessibilityRole="button"
+          accessibilityLabel={`Remove "${item.query}" from recent searches`}
         >
           <Ionicons name="close" size={18} color={colors.tabIconDefault} />
         </TouchableOpacity>
@@ -479,7 +496,9 @@ export default function MangaSearchScreen() {
     [styles, colors, handleHistoryItemPress, handleHistoryItemDelete]
   );
 
-  const EmptyState = useCallback(() => {
+  // Rendered as an element, not a component: a component that changes with the
+  // query would remount the skeleton and history on every letter.
+  const renderEmptyState = () => {
     // Show nothing during initial load to prevent flicker
     if (isInitialLoad) {
       return null;
@@ -490,83 +509,33 @@ export default function MangaSearchScreen() {
       return <SearchSkeleton layoutMode={layoutMode} count={6} />;
     }
 
-    if (tokenError) {
+    if (searchFailed) {
       return (
-        <View style={styles.emptyStateContainer}>
-          <View
-            style={[
-              styles.emptyStateIcon,
-              { backgroundColor: colors.error + '15' },
-            ]}
-          >
-            <Ionicons
-              name="cloud-offline-outline"
-              size={48}
-              color={colors.error}
-            />
-          </View>
-          <Text style={styles.emptyStateTitle}>Connection Issue</Text>
-          <Text style={styles.emptyStateText}>
-            We couldn&apos;t connect to the search service.
-          </Text>
-          <TouchableOpacity
-            style={[styles.retryButton, { backgroundColor: colors.primary }]}
-            onPress={async () => {
-              const q = searchQuery.trim();
-              if (q.length <= 2) {
-                setTokenError(false);
-                return;
-              }
-
-              setTokenError(false);
-              setIsLoading(true);
-              const seq = ++inFlightSeqRef.current;
-
-              try {
-                const items = await searchManga(q);
-                if (inFlightSeqRef.current !== seq) return;
-                setSearchResults(items);
-                setLastCompletedQuery(q.toLowerCase());
-              } catch (error) {
-                if (inFlightSeqRef.current !== seq) return;
-                setTokenError(true);
-                logger().error('Service', 'Search retry failed', { error });
-              } finally {
-                if (inFlightSeqRef.current === seq) {
-                  setIsLoading(false);
-                }
-              }
-            }}
-          >
-            <Text style={styles.retryButtonText}>Try Again</Text>
-          </TouchableOpacity>
-        </View>
+        <StateMessage
+          icon="cloud-offline-outline"
+          title="Connection Issue"
+          message="We couldn't connect to the search service."
+          action={{
+            label: 'Try Again',
+            onPress: () => void runSearch(debouncedSearchQuery.trim()),
+          }}
+          style={styles.emptyState}
+        />
       );
     }
 
     if (isOffline) {
       return (
-        <View style={styles.emptyStateContainer}>
-          <View style={styles.emptyStateIcon}>
-            <Ionicons
-              name="cloud-offline-outline"
-              size={48}
-              color={colors.primary}
-            />
-          </View>
-          <Text style={styles.emptyStateTitle}>Offline Mode</Text>
-          <Text style={styles.emptyStateText}>
-            You&apos;re currently offline. Check your bookmarks for downloaded
-            content.
-          </Text>
-          <TouchableOpacity
-            style={[styles.offlineButton, { backgroundColor: colors.primary }]}
-            onPress={() => router.navigate('/bookmarks')}
-          >
-            <Ionicons name="bookmark" size={20} color="#FFFFFF" />
-            <Text style={styles.offlineButtonText}>Go to Bookmarks</Text>
-          </TouchableOpacity>
-        </View>
+        <StateMessage
+          icon="cloud-offline-outline"
+          title="Offline Mode"
+          message="You're currently offline. Check your bookmarks for downloaded content."
+          action={{
+            label: 'Go to Bookmarks',
+            onPress: () => router.navigate('/bookmarks'),
+          }}
+          style={styles.emptyState}
+        />
       );
     }
 
@@ -580,30 +549,13 @@ export default function MangaSearchScreen() {
       currentQueryNormalized.length > 2
     ) {
       return (
-        <View style={styles.emptyStateContainer}>
-          <View style={styles.emptyStateIcon}>
-            <Ionicons
-              name="search-outline"
-              size={48}
-              color={colors.tabIconDefault}
-            />
-          </View>
-          <Text style={styles.emptyStateTitle}>No Results Found</Text>
-          <Text style={styles.emptyStateText}>
-            We couldn&apos;t find any manga matching &quot;{searchQuery.trim()}
-            &quot;. Try a different title or check your spelling.
-          </Text>
-          <TouchableOpacity
-            style={[styles.clearSearchButton, { borderColor: colors.primary }]}
-            onPress={clearSearch}
-          >
-            <Text
-              style={[styles.clearSearchButtonText, { color: colors.primary }]}
-            >
-              Clear Search
-            </Text>
-          </TouchableOpacity>
-        </View>
+        <StateMessage
+          icon="search-outline"
+          title="No Results Found"
+          message={`We couldn't find any manga matching "${searchQuery.trim()}". Try a different title or check your spelling.`}
+          action={{ label: 'Clear Search', onPress: clearSearch }}
+          style={styles.emptyState}
+        />
       );
     }
 
@@ -629,39 +581,17 @@ export default function MangaSearchScreen() {
 
     // Default empty state
     return (
-      <View style={styles.emptyStateContainer}>
-        <View style={styles.emptyStateIcon}>
-          <Ionicons name="search-outline" size={48} color={colors.primary} />
-        </View>
-        <Text style={styles.emptyStateTitle}>Discover Manga</Text>
-        <Text style={styles.emptyStateText}>
-          Find your next favorite series by searching above
-        </Text>
-      </View>
+      <StateMessage
+        icon="search-outline"
+        title="Discover Manga"
+        message="Find your next favorite series by searching above"
+        style={styles.emptyState}
+      />
     );
-  }, [
-    styles,
-    colors.primary,
-    colors.error,
-    colors.tabIconDefault,
-    tokenError,
-    searchQuery,
-    searchResults.length,
-    lastCompletedQuery,
-    isLoading,
-    isInitialLoad,
-    isOffline,
-    router,
-    layoutMode,
-    searchHistory,
-    showHistory,
-    renderHistoryItem,
-    handleClearAllHistory,
-    clearSearch,
-  ]);
+  };
 
   return (
-    <SafeAreaView style={styles.container}>
+    <View style={styles.container}>
       <Stack.Screen
         options={{
           title: 'Search',
@@ -716,6 +646,8 @@ export default function MangaSearchScreen() {
                 onPress={clearSearch}
                 style={styles.clearButton}
                 hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                accessibilityRole="button"
+                accessibilityLabel="Clear search"
               >
                 <Ionicons
                   name="close-circle"
@@ -741,7 +673,7 @@ export default function MangaSearchScreen() {
         </View>
       </View>
 
-      <View style={[styles.contentContainer, { marginTop: insets.top }]}>
+      <View style={styles.contentContainer}>
         <Reanimated.FlatList
           data={searchResults}
           renderItem={renderMangaCard}
@@ -752,7 +684,7 @@ export default function MangaSearchScreen() {
           columnWrapperStyle={
             layoutMode === 'grid' ? styles.columnWrapper : undefined
           }
-          ListEmptyComponent={EmptyState}
+          ListEmptyComponent={renderEmptyState()}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}
@@ -791,7 +723,7 @@ export default function MangaSearchScreen() {
         ]}
         type="confirm"
       />
-    </SafeAreaView>
+    </View>
   );
 }
 
@@ -812,10 +744,6 @@ const getStyles = (
       backgroundColor: colors.background,
     },
     headerWrapper: {
-      position: 'absolute',
-      top: 0,
-      left: 0,
-      right: 0,
       zIndex: 10,
       backgroundColor: colors.background,
       shadowColor: '#000',
@@ -826,7 +754,6 @@ const getStyles = (
     },
     contentContainer: {
       flex: 1,
-      paddingTop: 10,
     },
     searchContainer: {
       paddingHorizontal: 16,
@@ -921,19 +848,19 @@ const getStyles = (
     },
     itemInfo: {
       flex: 1,
-      padding: 12,
-      justifyContent: 'space-between',
+      paddingLeft: 12,
+      gap: 8,
+      justifyContent: 'center',
+    },
+    itemChevron: {
+      alignSelf: 'center',
+      marginHorizontal: 12,
     },
     itemTitle: {
       fontSize: 16,
       fontWeight: '600',
       color: colors.text,
       lineHeight: 22,
-    },
-    itemMetaContainer: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
     },
     lastReadBadge: {
       flexDirection: 'row',
@@ -950,78 +877,8 @@ const getStyles = (
       fontWeight: '600',
       marginLeft: 4,
     },
-    actionBadge: {
-      flexDirection: 'row',
-      alignItems: 'center',
-    },
-    actionText: {
-      fontSize: 13,
-      color: colors.tabIconDefault,
-      marginRight: 2,
-    },
-    emptyStateContainer: {
-      flex: 1,
-      alignItems: 'center',
-      justifyContent: 'center',
-      padding: 24,
-      marginTop: height * 0.15,
-    },
-    emptyStateIcon: {
-      marginBottom: 16,
-      opacity: 0.8,
-    },
-    emptyStateTitle: {
-      fontSize: 20,
-      fontWeight: '600',
-      color: colors.text,
-      marginBottom: 8,
-      textAlign: 'center',
-    },
-    emptyStateText: {
-      fontSize: 16,
-      color: colors.tabIconDefault,
-      textAlign: 'center',
-      lineHeight: 22,
-      maxWidth: 300,
-    },
-    retryButton: {
-      marginTop: 24,
-      paddingHorizontal: 20,
-      paddingVertical: 12,
-      borderRadius: 12,
-      backgroundColor: colors.primary,
-    },
-    retryButtonText: {
-      color: '#ffffff',
-      fontSize: 16,
-      fontWeight: '600',
-    },
-    offlineButton: {
-      marginTop: 24,
-      flexDirection: 'row',
-      alignItems: 'center',
-      paddingHorizontal: 20,
-      paddingVertical: 12,
-      borderRadius: 12,
-      backgroundColor: colors.primary,
-      gap: 8,
-    },
-    offlineButtonText: {
-      color: '#FFFFFF',
-      fontSize: 16,
-      fontWeight: '600',
-    },
-    clearSearchButton: {
-      marginTop: 24,
-      paddingHorizontal: 20,
-      paddingVertical: 12,
-      borderRadius: 12,
-      borderWidth: 1.5,
-      backgroundColor: 'transparent',
-    },
-    clearSearchButtonText: {
-      fontSize: 16,
-      fontWeight: '600',
+    emptyState: {
+      marginTop: height * 0.12,
     },
     // Search History Styles
     historyHeader: {

@@ -83,7 +83,7 @@ const BatchDownloadBar: React.FC<BatchDownloadBarProps> = ({
     ) {
       if (state.failedChapters.length > 0) {
         showToast({
-          message: `Downloaded with ${state.failedChapters.length} failure${state.failedChapters.length === 1 ? '' : 's'}`,
+          message: `Downloaded with ${state.failedChapters.length} failure${state.failedChapters.length === 1 ? '' : 's'}. ${state.failedChapters[0]?.error ?? ''}`,
           type: 'warning',
           icon: 'warning',
           duration: 3000,
@@ -98,7 +98,7 @@ const BatchDownloadBar: React.FC<BatchDownloadBarProps> = ({
       }
     }
     setPreviousStatus(state.status);
-  }, [state.status, state.failedChapters.length, showToast, previousStatus]);
+  }, [state.status, state.failedChapters, showToast, previousStatus]);
 
   const downloadedChapterDetails = useMemo(() => {
     if (!chapters?.length || !downloadedChapters?.length) {
@@ -282,7 +282,7 @@ const BatchDownloadBar: React.FC<BatchDownloadBarProps> = ({
                 onPress={cancelBatchDownload}
                 accessibilityRole="button"
                 accessibilityLabel="Cancel batch download"
-                hitSlop={8}
+                hitSlop={14}
               >
                 <Text style={styles.cancelText}>Cancel</Text>
               </TouchableOpacity>
@@ -324,11 +324,11 @@ const BatchDownloadBar: React.FC<BatchDownloadBarProps> = ({
 const getStyles = (colors: typeof Colors.light) =>
   StyleSheet.create({
     triggerButton: {
-      width: 36,
-      height: 36,
+      width: 44,
+      height: 44,
       alignItems: 'center',
       justifyContent: 'center',
-      borderRadius: 10,
+      borderRadius: 12,
       backgroundColor: colors.background,
     },
     triggerButtonDisabled: {
@@ -352,12 +352,12 @@ const getStyles = (colors: typeof Colors.light) =>
     triggerBadgeText: {
       fontSize: 9,
       fontWeight: '700',
-      color: colors.background,
+      color: colors.onPrimary,
     },
     progressBanner: {
       marginBottom: 10,
-      padding: 10,
-      borderRadius: 8,
+      padding: 14,
+      borderRadius: 12,
       backgroundColor: colors.background,
       gap: 8,
     },
@@ -401,7 +401,7 @@ const getStyles = (colors: typeof Colors.light) =>
       opacity: 0.7,
     },
     cancelText: {
-      fontSize: 12,
+      fontSize: 14,
       fontWeight: '700',
       color: colors.error,
     },

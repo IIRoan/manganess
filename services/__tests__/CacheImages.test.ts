@@ -46,6 +46,9 @@ jest.mock('expo-file-system', () => {
     delete() {
       return mockDirDelete();
     }
+    list() {
+      return [];
+    }
   }
 
   return {

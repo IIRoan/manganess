@@ -57,7 +57,13 @@ export function useStartupMigration() {
         let showedModal = false;
 
         const result = await runStartupMigration((nextProgress) => {
-          if (cancelled || nextProgress.phase === 'complete') {
+          if (cancelled || nextProgress?.phase === 'complete') {
+            return;
+          }
+
+          if (!nextProgress) {
+            setIsVisible(false);
+            setProgress(null);
             return;
           }
 

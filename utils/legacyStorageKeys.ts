@@ -1,6 +1,14 @@
 const BOOKMARK_KEYS_KEY = 'bookmarkKeys';
 const BOOKMARK_CHANGED_KEY = 'bookmarkChanged';
 
+/** Old bookmarks stored `title_<id>` and `image_<id>`. The cover cache index shares that prefix. */
+function isLegacyTitleOrImageKey(key: string): boolean {
+  return (
+    (key.startsWith('title_') || key.startsWith('image_')) &&
+    key !== 'image_cache_metadata'
+  );
+}
+
 export function isLegacyBookmarkSplitKey(key: string): boolean {
   if (key === BOOKMARK_KEYS_KEY || key === BOOKMARK_CHANGED_KEY) {
     return false;
@@ -14,7 +22,7 @@ export function isLegacySplitStorageKey(key: string): boolean {
     return true;
   }
 
-  if (key.startsWith('title_') || key.startsWith('image_')) {
+  if (isLegacyTitleOrImageKey(key)) {
     return true;
   }
 
@@ -25,7 +33,7 @@ export function isOrphanedLegacySplitKey(
   key: string,
   allKeys: readonly string[]
 ): boolean {
-  if (key.startsWith('title_') || key.startsWith('image_')) {
+  if (isLegacyTitleOrImageKey(key)) {
     const id = key.replace(/^(title|image)_/, '');
     return (
       !allKeys.includes(`bookmark_${id}`) && !allKeys.includes(`manga_${id}`)

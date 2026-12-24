@@ -19,7 +19,6 @@ jest.mock('@/services/settingsService', () => ({
 jest.mock('@/services/bookmarkService', () => ({
   getMangaData: jest.fn(),
   pruneStaleBookmarkIndexEntries: jest.fn().mockResolvedValue(0),
-  removeBookmarkKeyFromIndex: jest.fn().mockResolvedValue(undefined),
 }));
 
 jest.mock('@/services/mangaIdMigrationService', () => ({
@@ -37,10 +36,7 @@ jest.mock('@/services/mangaIdMigrationService', () => ({
 }));
 
 const { migrateToNewStorage } = require('@/services/settingsService');
-const {
-  getMangaData,
-  removeBookmarkKeyFromIndex,
-} = require('@/services/bookmarkService');
+const { getMangaData } = require('@/services/bookmarkService');
 const {
   hasAttemptedLegacyMigration,
   markLegacyMigrationAttempted,
@@ -293,7 +289,7 @@ describe('startupMigrationService', () => {
 
       const progressPhases: string[] = [];
       const result = await runStartupMigration((progress) => {
-        progressPhases.push(progress.phase);
+        if (progress) progressPhases.push(progress.phase);
       });
 
       expect(callOrder).toEqual(['storage', 'provider']);
@@ -326,7 +322,7 @@ describe('startupMigrationService', () => {
 
       const progressPhases: string[] = [];
       const result = await runStartupMigration((progress) => {
-        progressPhases.push(progress.phase);
+        if (progress) progressPhases.push(progress.phase);
       });
 
       expect(migrateToNewStorage).toHaveBeenCalled();
@@ -422,7 +418,9 @@ describe('startupMigrationService', () => {
       expect(result.outcome).toBe('not_needed');
       expect(onProgress).not.toHaveBeenCalled();
       expect(migrateToNewStorage).not.toHaveBeenCalled();
-      expect(removeBookmarkKeyFromIndex).toHaveBeenCalledWith('one-piece');
+      expect(await AsyncStorage.getItem('bookmarkKeys')).toBe(
+        JSON.stringify(['bookmark_one-piece'])
+      );
     });
 
     it('marks startup migration complete after a successful run', async () => {

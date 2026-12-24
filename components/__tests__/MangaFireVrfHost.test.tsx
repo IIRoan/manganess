@@ -4,6 +4,7 @@ import { mangaFireVrfBridge } from '@/services/mangaFireVrfBridge';
 
 const mockInjectJavaScript = jest.fn();
 const mockReload = jest.fn();
+const mockMounted = jest.fn();
 let latestWebViewProps: any;
 
 jest.mock('react-native-webview', () => {
@@ -17,6 +18,8 @@ jest.mock('react-native-webview', () => {
       injectJavaScript: mockInjectJavaScript,
       reload: mockReload,
     }));
+
+    React.useEffect(() => mockMounted(), []);
 
     React.useEffect(() => {
       props.onLoadEnd?.();
@@ -142,6 +145,38 @@ describe('MangaFireVrfHost', () => {
       'MangaFire VRF host WebView process terminated'
     );
     reportSpy.mockRestore();
+  });
+
+  it('replaces the Android webview when its render process is gone', () => {
+    render(<MangaFireVrfHost />);
+    expect(mockMounted).toHaveBeenCalledTimes(1);
+    mockReload.mockClear();
+
+    act(() => {
+      latestWebViewProps.onRenderProcessGone?.();
+    });
+
+    // Android: a WebView whose renderer died can never load anything again.
+    expect(mockMounted).toHaveBeenCalledTimes(2);
+    expect(mockReload).not.toHaveBeenCalled();
+  });
+
+  it('replaces a dead Android webview later when it hit the reload limit', () => {
+    const attachSpy = jest.spyOn(mangaFireVrfBridge, 'attachHost');
+    render(<MangaFireVrfHost />);
+    act(() => {
+      latestWebViewProps.onRenderProcessGone?.();
+      latestWebViewProps.onRenderProcessGone?.();
+      latestWebViewProps.onRenderProcessGone?.();
+    });
+    mockMounted.mockClear();
+
+    act(() => {
+      attachSpy.mock.calls[0]?.[1]?.reload?.({ force: true });
+    });
+
+    expect(mockMounted).toHaveBeenCalledTimes(1);
+    attachSpy.mockRestore();
   });
 
   it('stops reload loops, then allows another reload after the cooldown window', () => {

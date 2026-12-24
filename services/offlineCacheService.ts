@@ -1,20 +1,14 @@
 /**
- * @deprecated FULLY DEPRECATED - Part of Zedux state migration Phase 7 cleanup.
- * This service is no longer maintained and will be removed once all consumers are migrated.
- *
- * Use the Zedux-based offline cache atom and hooks instead:
- * - `atoms/offlineCacheAtom.ts` for the atom definition
- * - `atoms/selectors/cacheSelectors.ts` for derived cache selectors
- * - `hooks/useCachedData.ts` for React hook access
- *
- * @see atoms/offlineCacheAtom.ts
- * @see hooks/useCachedData.ts
+ * Saved manga details and headers. The home page is saved by
+ * `atoms/offlineCacheAtom.ts`.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { MangaDetails, MangaItem } from '@/types';
+import { MangaDetails } from '@/types';
 import { RECENT_MANGA_HEADER_CACHE_LIMIT } from '@/constants/mangaCache';
+import { getErrorMessage } from '@/utils/httpErrors';
 import { logger } from '@/utils/logger';
 import { imageCache } from '@/services/CacheImages';
+import { chapterStorageService } from '@/services/chapterStorageService';
 import { mergeMangaDetailsRefresh } from '@/utils/mangaDetailsMerge';
 import {
   areCachedMangaHeadersEquivalent,
@@ -27,8 +21,52 @@ import { isChapterListCacheComplete } from '@/utils/chapterListPagination';
 
 const OFFLINE_MANGA_CACHE_KEY = 'offline_manga_cache';
 const OFFLINE_MANGA_HEADER_CACHE_KEY = 'offline_manga_header_cache';
+/** Written by older versions and never read. */
 const OFFLINE_SEARCH_CACHE_KEY = 'offline_search_cache';
 const OFFLINE_HOME_CACHE_KEY = 'offline_home_cache';
+
+/**
+ * Android cannot read a row over 2 MB back, which loses every saved manga.
+ * ponytail: all manga share one row. Give each its own if this drops too many.
+ */
+const MAX_DETAILS_BLOB_LENGTH = 1.5 * 1024 * 1024;
+
+/**
+ * What the platform says about a row it can never read back: over 2 MB on
+ * Android 9+, the same on older Android, and a damaged file on iOS.
+ */
+const UNREADABLE_ROW =
+  /row too big|couldn't read row|incorrect encoding of storage file/i;
+
+/**
+ * Read everything saved under a key. Rejects when that fails for now (such as a
+ * locked database): saving on top of an empty result would lose what is there.
+ * A row that can never be read again counts as empty, so saving still works.
+ */
+async function readSavedManga<T>(key: string): Promise<Record<string, T>> {
+  let saved: string | null = null;
+  try {
+    saved = await AsyncStorage.getItem(key);
+  } catch (error) {
+    const lost = UNREADABLE_ROW.test(getErrorMessage(error));
+    logger().error('Storage', 'Failed to read saved manga', {
+      key,
+      lost,
+      error,
+    });
+    if (!lost) throw error;
+  }
+
+  try {
+    const parsed: unknown = JSON.parse(saved ?? '{}');
+    if (parsed && typeof parsed === 'object') {
+      return parsed as Record<string, T>;
+    }
+  } catch (error) {
+    logger().error('Storage', 'Saved manga are corrupt', { key, error });
+  }
+  return {};
+}
 
 export interface CachedMangaDetails extends MangaDetails {
   cachedAt: number;
@@ -41,20 +79,6 @@ export interface CachedMangaDetails extends MangaDetails {
   };
 }
 
-export interface CachedSearchResults {
-  query: string;
-  results: MangaItem[];
-  cachedAt: number;
-}
-
-export interface CachedHomeData {
-  mostViewed: MangaItem[];
-  newReleases: MangaItem[];
-  featuredManga: MangaItem | null;
-  cachedAt: number;
-}
-
-/** @deprecated Use `offlineCacheAtom` and `useCachedData` hook instead. */
 class OfflineCacheService {
   private static instance: OfflineCacheService;
   private memoryCache: Record<string, CachedMangaDetails> | null = null;
@@ -83,7 +107,7 @@ class OfflineCacheService {
     isBookmarked: boolean = false
   ): Promise<void> {
     try {
-      const existingCache = await this.getAllCachedMangaDetails();
+      const existingCache = await this.loadDetails();
       const existing = existingCache[mangaId];
       const mergedDetails = mergeMangaDetailsRefresh(
         existing ?? null,
@@ -108,12 +132,9 @@ class OfflineCacheService {
       };
 
       if (this.areCachedDetailsEquivalent(existing, cachedDetails)) {
+        // Only the time changed: not worth writing every saved manga again.
         existingCache[mangaId] = cachedDetails;
         this.memoryCache = existingCache;
-        await AsyncStorage.setItem(
-          OFFLINE_MANGA_CACHE_KEY,
-          JSON.stringify(existingCache)
-        );
         await this.cacheMangaHeader(mangaId, cachedDetails, {
           isBookmarked: cachedDetails.isBookmarked,
         });
@@ -121,12 +142,7 @@ class OfflineCacheService {
       }
 
       existingCache[mangaId] = cachedDetails;
-      this.memoryCache = existingCache;
-
-      await AsyncStorage.setItem(
-        OFFLINE_MANGA_CACHE_KEY,
-        JSON.stringify(existingCache)
-      );
+      await this.persistDetails(existingCache, mangaId);
 
       await this.cacheMangaHeader(mangaId, cachedDetails, {
         isBookmarked: cachedDetails.isBookmarked,
@@ -219,11 +235,7 @@ class OfflineCacheService {
         chapters,
         cachedAt: Date.now(),
       };
-      this.memoryCache = cache;
-      await AsyncStorage.setItem(
-        OFFLINE_MANGA_CACHE_KEY,
-        JSON.stringify(cache)
-      );
+      await this.persistDetails(cache, mangaId);
 
       logger().info('Storage', 'Patched cached chapter API id after recovery', {
         mangaId: normalizedMangaId,
@@ -242,16 +254,23 @@ class OfflineCacheService {
     }
   }
 
+  /** For reading only: empty when storage cannot be read right now. */
   async getAllCachedMangaDetails(): Promise<
     Record<string, CachedMangaDetails>
   > {
+    return this.loadDetails().catch(() => ({}));
+  }
+
+  private async loadDetails(): Promise<Record<string, CachedMangaDetails>> {
     if (this.memoryCache !== null) {
       return this.memoryCache;
     }
 
     if (!this.detailsLoad) {
       const generation = this.detailsLoadGeneration;
-      this.detailsLoad = this.readDetailsCacheFromDisk()
+      this.detailsLoad = readSavedManga<CachedMangaDetails>(
+        OFFLINE_MANGA_CACHE_KEY
+      )
         .then((parsed) => {
           if (generation === this.detailsLoadGeneration) {
             this.memoryCache = parsed;
@@ -268,18 +287,58 @@ class OfflineCacheService {
     return this.detailsLoad;
   }
 
-  private async readDetailsCacheFromDisk(): Promise<
-    Record<string, CachedMangaDetails>
-  > {
-    try {
-      const cached = await AsyncStorage.getItem(OFFLINE_MANGA_CACHE_KEY);
-      return cached ? JSON.parse(cached) : {};
-    } catch (error) {
-      logger().error('Storage', 'Failed to get all cached manga details', {
-        error,
-      });
-      return {};
+  private async idsWithDownloads(
+    cache: Record<string, CachedMangaDetails>
+  ): Promise<Set<string>> {
+    const ids = new Set<string>();
+    for (const id of Object.keys(cache)) {
+      if (await chapterStorageService.getDownloadedChaptersCount(id)) {
+        ids.add(id);
+      }
     }
+    return ids;
+  }
+
+  private async persistDetails(
+    cache: Record<string, CachedMangaDetails>,
+    currentId: string
+  ): Promise<void> {
+    this.memoryCache = cache;
+    let blob = JSON.stringify(cache);
+    if (blob.length > MAX_DETAILS_BLOB_LENGTH) {
+      // Downloaded chapters can only be opened offline through their details.
+      const downloaded = await this.idsWithDownloads(cache);
+      if (this.memoryCache !== cache) return; // Cleared or replaced meanwhile.
+
+      const droppable = Object.entries(cache)
+        .filter(([id]) => id !== currentId && !downloaded.has(id))
+        .sort(
+          ([, a], [, b]) =>
+            Number(a.isBookmarked) - Number(b.isBookmarked) ||
+            a.cachedAt - b.cachedAt
+        );
+      // Free some extra room, so this doesn't run again on the next save.
+      let excess = JSON.stringify(cache).length - MAX_DETAILS_BLOB_LENGTH * 0.8;
+      const dropped: typeof cache = {};
+      for (const [id, entry] of droppable) {
+        if (excess <= 0) break;
+        excess -= JSON.stringify(entry).length;
+        dropped[id] = entry;
+        delete cache[id];
+      }
+
+      blob = JSON.stringify(cache);
+      if (blob.length > MAX_DETAILS_BLOB_LENGTH) {
+        // Downloads alone fill the row. Keep the last one that can be read.
+        Object.assign(cache, dropped);
+        logger().warn('Storage', 'Too many downloaded manga to save details', {
+          mangaId: currentId,
+          downloaded: downloaded.size,
+        });
+        return;
+      }
+    }
+    await AsyncStorage.setItem(OFFLINE_MANGA_CACHE_KEY, blob);
   }
 
   invalidateMemoryCache(): void {
@@ -291,14 +350,21 @@ class OfflineCacheService {
     this.headerLoad = null;
   }
 
+  /** For reading only: empty when storage cannot be read right now. */
   async getAllCachedMangaHeaders(): Promise<Record<string, CachedMangaHeader>> {
+    return this.loadHeaders().catch(() => ({}));
+  }
+
+  private async loadHeaders(): Promise<Record<string, CachedMangaHeader>> {
     if (this.headerMemoryCache !== null) {
       return this.headerMemoryCache;
     }
 
     if (!this.headerLoad) {
       const generation = this.headerLoadGeneration;
-      this.headerLoad = this.readHeaderCacheFromDisk()
+      this.headerLoad = readSavedManga<CachedMangaHeader>(
+        OFFLINE_MANGA_HEADER_CACHE_KEY
+      )
         .then((parsed) => {
           if (generation === this.headerLoadGeneration) {
             this.headerMemoryCache = parsed;
@@ -313,18 +379,6 @@ class OfflineCacheService {
     }
 
     return this.headerLoad;
-  }
-
-  private async readHeaderCacheFromDisk(): Promise<
-    Record<string, CachedMangaHeader>
-  > {
-    try {
-      const cached = await AsyncStorage.getItem(OFFLINE_MANGA_HEADER_CACHE_KEY);
-      return cached ? JSON.parse(cached) : {};
-    } catch (error) {
-      logger().error('Storage', 'Failed to get manga header cache', { error });
-      return {};
-    }
   }
 
   private chapterListIdentity(
@@ -390,7 +444,7 @@ class OfflineCacheService {
     options?: { isBookmarked?: boolean; opened?: boolean }
   ): Promise<void> {
     try {
-      const cache = await this.getAllCachedMangaHeaders();
+      const cache = await this.loadHeaders();
       const existing = cache[mangaId];
       const now = Date.now();
       const incomingHeader = extractMangaHeader(details, mangaId);
@@ -508,13 +562,9 @@ class OfflineCacheService {
 
   async removeMangaFromCache(mangaId: string): Promise<void> {
     try {
-      const cache = await this.getAllCachedMangaDetails();
+      const cache = await this.loadDetails();
       delete cache[mangaId];
-      this.memoryCache = cache;
-      await AsyncStorage.setItem(
-        OFFLINE_MANGA_CACHE_KEY,
-        JSON.stringify(cache)
-      );
+      await this.persistDetails(cache, mangaId);
 
       logger().debug('Storage', 'Removed manga from cache', { mangaId });
     } catch (error) {
@@ -533,11 +583,7 @@ class OfflineCacheService {
       const cache = await this.getAllCachedMangaDetails();
       if (cache[mangaId]) {
         cache[mangaId].isBookmarked = isBookmarked;
-        this.memoryCache = cache;
-        await AsyncStorage.setItem(
-          OFFLINE_MANGA_CACHE_KEY,
-          JSON.stringify(cache)
-        );
+        await this.persistDetails(cache, mangaId);
 
         logger().debug('Storage', 'Updated manga bookmark status', {
           mangaId,
@@ -561,230 +607,51 @@ class OfflineCacheService {
     }
   }
 
-  // Search Results Caching
-  async cacheSearchResults(query: string, results: MangaItem[]): Promise<void> {
-    try {
-      const cachedSearch: CachedSearchResults = {
-        query: query.toLowerCase().trim(),
-        results,
-        cachedAt: Date.now(),
-      };
-
-      const existingCache = await this.getAllCachedSearchResults();
-      existingCache[cachedSearch.query] = cachedSearch;
-
-      // Keep only the last 10 search queries to save space
-      const queries = Object.keys(existingCache);
-      if (queries.length > 10) {
-        const sortedQueries = queries.sort(
-          (a, b) =>
-            (existingCache[b]?.cachedAt || 0) -
-            (existingCache[a]?.cachedAt || 0)
-        );
-        const toKeep = sortedQueries.slice(0, 10);
-        const newCache: Record<string, CachedSearchResults> = {};
-        toKeep.forEach((q) => {
-          if (existingCache[q]) {
-            newCache[q] = existingCache[q];
-          }
-        });
-        await AsyncStorage.setItem(
-          OFFLINE_SEARCH_CACHE_KEY,
-          JSON.stringify(newCache)
-        );
-      } else {
-        await AsyncStorage.setItem(
-          OFFLINE_SEARCH_CACHE_KEY,
-          JSON.stringify(existingCache)
-        );
-      }
-
-      // Cache images for search results
-      results.forEach(async (manga) => {
-        if (manga.banner || manga.imageUrl) {
-          try {
-            const imageUrl = manga.banner || manga.imageUrl;
-            if (imageUrl) {
-              await imageCache.getCachedImagePath(imageUrl, 'search', manga.id);
-            }
-          } catch (imageError) {
-            logger().warn('Storage', 'Failed to cache search result image', {
-              error: imageError,
-              mangaId: manga.id,
-              imageUrl: manga.banner || manga.imageUrl,
-            });
-          }
-        }
-      });
-
-      logger().debug('Storage', 'Cached search results', {
-        query,
-        resultCount: results.length,
-      });
-    } catch (error) {
-      logger().error('Storage', 'Failed to cache search results', {
-        error,
-        query,
-      });
-    }
-  }
-
-  async getCachedSearchResults(
-    query: string
-  ): Promise<CachedSearchResults | null> {
-    try {
-      const cache = await this.getAllCachedSearchResults();
-      const normalizedQuery = query.toLowerCase().trim();
-      return cache[normalizedQuery] || null;
-    } catch (error) {
-      logger().error('Storage', 'Failed to get cached search results', {
-        error,
-        query,
-      });
-      return null;
-    }
-  }
-
-  async getAllCachedSearchResults(): Promise<
-    Record<string, CachedSearchResults>
-  > {
-    try {
-      const cached = await AsyncStorage.getItem(OFFLINE_SEARCH_CACHE_KEY);
-      return cached ? JSON.parse(cached) : {};
-    } catch (error) {
-      logger().error('Storage', 'Failed to get all cached search results', {
-        error,
-      });
-      return {};
-    }
-  }
-
-  // Home Data Caching
-  async cacheHomeData(
-    mostViewed: MangaItem[],
-    newReleases: MangaItem[],
-    featuredManga: MangaItem | null
-  ): Promise<void> {
-    try {
-      const cachedHome: CachedHomeData = {
-        mostViewed,
-        newReleases,
-        featuredManga,
-        cachedAt: Date.now(),
-      };
-
-      await AsyncStorage.setItem(
-        OFFLINE_HOME_CACHE_KEY,
-        JSON.stringify(cachedHome)
-      );
-
-      // Cache images for home data
-      const allManga = [...mostViewed, ...newReleases];
-      if (featuredManga) {
-        allManga.push(featuredManga);
-      }
-
-      allManga.forEach(async (manga) => {
-        if (manga.banner || manga.imageUrl) {
-          try {
-            const imageUrl = manga.banner || manga.imageUrl;
-            if (imageUrl) {
-              await imageCache.getCachedImagePath(imageUrl, 'manga', manga.id);
-            }
-          } catch (imageError) {
-            logger().warn('Storage', 'Failed to cache home data image', {
-              error: imageError,
-              mangaId: manga.id,
-              imageUrl: manga.banner || manga.imageUrl,
-            });
-          }
-        }
-      });
-
-      logger().debug('Storage', 'Cached home data', {
-        mostViewedCount: mostViewed.length,
-        newReleasesCount: newReleases.length,
-        hasFeatured: !!featuredManga,
-      });
-    } catch (error) {
-      logger().error('Storage', 'Failed to cache home data', { error });
-    }
-  }
-
-  async getCachedHomeData(): Promise<CachedHomeData | null> {
-    try {
-      const cached = await AsyncStorage.getItem(OFFLINE_HOME_CACHE_KEY);
-      return cached ? JSON.parse(cached) : null;
-    } catch (error) {
-      logger().error('Storage', 'Failed to get cached home data', { error });
-      return null;
-    }
-  }
-
-  // Utility Methods
+  /**
+   * Keeps the details of titles with downloads, which cannot be opened offline
+   * without them. Rejects when storage fails.
+   */
   async clearAllCache(): Promise<void> {
-    try {
-      await Promise.all([
-        AsyncStorage.removeItem(OFFLINE_MANGA_CACHE_KEY),
-        AsyncStorage.removeItem(OFFLINE_MANGA_HEADER_CACHE_KEY),
-        AsyncStorage.removeItem(OFFLINE_SEARCH_CACHE_KEY),
-        AsyncStorage.removeItem(OFFLINE_HOME_CACHE_KEY),
-      ]);
-      this.memoryCache = null;
-      this.headerMemoryCache = null;
+    const cache = await this.loadDetails();
+    const downloaded = await this.idsWithDownloads(cache);
+    const kept = Object.fromEntries(
+      Object.entries(cache).filter(([id]) => downloaded.has(id))
+    );
 
-      logger().info('Storage', 'Cleared all offline cache');
-    } catch (error) {
-      logger().error('Storage', 'Failed to clear offline cache', { error });
+    this.invalidateMemoryCache();
+    await AsyncStorage.multiRemove([
+      ...(downloaded.size > 0 ? [] : [OFFLINE_MANGA_CACHE_KEY]),
+      OFFLINE_MANGA_HEADER_CACHE_KEY,
+      OFFLINE_SEARCH_CACHE_KEY,
+      OFFLINE_HOME_CACHE_KEY,
+    ]);
+    if (downloaded.size > 0) {
+      await AsyncStorage.setItem(OFFLINE_MANGA_CACHE_KEY, JSON.stringify(kept));
     }
+
+    logger().info('Storage', 'Cleared the offline cache', {
+      kept: downloaded.size,
+    });
   }
 
   async getCacheStats(): Promise<{
     mangaCount: number;
     bookmarkedCount: number;
-    searchQueriesCount: number;
-    hasHomeData: boolean;
     totalSizeEstimate: string;
   }> {
-    try {
-      const [mangaCache, searchCache, homeCache] = await Promise.all([
-        this.getAllCachedMangaDetails(),
-        this.getAllCachedSearchResults(),
-        this.getCachedHomeData(),
-      ]);
+    const cache = await this.getAllCachedMangaDetails();
+    const home = await AsyncStorage.getItem(OFFLINE_HOME_CACHE_KEY).catch(
+      () => null
+    );
 
-      const mangaCount = Object.keys(mangaCache).length;
-      const bookmarkedCount = Object.values(mangaCache).filter(
-        (m) => m.isBookmarked
-      ).length;
-      const searchQueriesCount = Object.keys(searchCache).length;
-      const hasHomeData = !!homeCache;
-
-      // Rough size estimate (this is approximate)
-      const mangaCacheSize = JSON.stringify(mangaCache).length;
-      const searchCacheSize = JSON.stringify(searchCache).length;
-      const homeCacheSize = homeCache ? JSON.stringify(homeCache).length : 0;
-      const totalBytes = mangaCacheSize + searchCacheSize + homeCacheSize;
-
-      const totalSizeEstimate = this.formatBytes(totalBytes);
-
-      return {
-        mangaCount,
-        bookmarkedCount,
-        searchQueriesCount,
-        hasHomeData,
-        totalSizeEstimate,
-      };
-    } catch (error) {
-      logger().error('Storage', 'Failed to get cache stats', { error });
-      return {
-        mangaCount: 0,
-        bookmarkedCount: 0,
-        searchQueriesCount: 0,
-        hasHomeData: false,
-        totalSizeEstimate: '0 B',
-      };
-    }
+    return {
+      mangaCount: Object.keys(cache).length,
+      bookmarkedCount: Object.values(cache).filter((m) => m.isBookmarked)
+        .length,
+      totalSizeEstimate: this.formatBytes(
+        JSON.stringify(cache).length + (home?.length ?? 0)
+      ),
+    };
   }
 
   private formatBytes(bytes: number): string {

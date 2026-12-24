@@ -6,6 +6,7 @@ import React, {
   useMemo,
 } from 'react';
 import {
+  BackHandler,
   View,
   Text,
   FlatList,
@@ -17,6 +18,8 @@ import {
   Platform,
   Dimensions,
   ListRenderItemInfo,
+  type StyleProp,
+  type ViewStyle,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect, useRouter } from 'expo-router';
@@ -24,9 +27,11 @@ import { useTheme } from '@/hooks/useTheme';
 import { Colors } from '@/constants/Colors';
 import { Ionicons } from '@expo/vector-icons';
 import MangaCard from '@/components/MangaCard';
+import StateMessage from '@/components/StateMessage';
 import AlertComponent from '@/components/Alert';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useOffline } from '@/hooks/useOffline';
+import { resolveLastReadChapter } from '@/services/bookmarkService';
 import { chapterStorageService } from '@/services/chapterStorageService';
 import { useBookmarks } from '@/hooks/useBookmarks';
 import { useLibraryRefresh } from '@/hooks/useLibraryRefresh';
@@ -37,9 +42,10 @@ import Animated, {
   withTiming,
   Easing,
   runOnJS,
-  useDerivedValue,
+  useAnimatedReaction,
   FadeInDown,
   interpolate,
+  type SharedValue,
 } from 'react-native-reanimated';
 import {
   Gesture,
@@ -59,12 +65,12 @@ const SORT_OPTIONS = [
   { id: 'updated-desc', label: 'Last Read (Recent)', icon: 'time' },
   { id: 'updated-asc', label: 'Last Read (Oldest)', icon: 'time' },
 ];
+const SORT_ROW_HEIGHT = 48;
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 // Removed VIEW_MODE_STORAGE_KEY as we use universal settings now
 
 // Types
 type ViewMode = 'grid' | 'list';
-type BookmarkAvailabilityState = 'available' | 'missing' | 'unknown';
 
 // Animated Components
 const AnimatedView = Animated.createAnimatedComponent(View);
@@ -81,6 +87,33 @@ const ImagePreloader = ({ urls }: { urls: string[] }) => {
 
 const AVAILABILITY_CHECK_TTL_MS = 60 * 60 * 1000; // 1 hour
 
+/** Slides behind the tabs. Selected tab text is unreadable without it. */
+function TabHighlight({
+  tabs,
+  translateX,
+  style,
+}: {
+  tabs: { x: number; width: number }[];
+  translateX: SharedValue<number>;
+  style: StyleProp<ViewStyle>;
+}) {
+  // Built out here: React Compiler lifts callbacks out of the worklet, and the
+  // UI thread cannot call them there.
+  const indexes = tabs.map((_, i) => i);
+  const xs = tabs.map((tab) => tab.x);
+  const widths = tabs.map((tab) => tab.width);
+  const animatedStyle = useAnimatedStyle(() => {
+    const progress = -translateX.value / SCREEN_WIDTH;
+    return {
+      transform: [{ translateX: interpolate(progress, indexes, xs, 'clamp') }],
+      width: interpolate(progress, indexes, widths, 'clamp'),
+    };
+  });
+  return (
+    <Animated.View testID="tab-highlight" style={[style, animatedStyle]} />
+  );
+}
+
 export default function BookmarksScreen() {
   // Offline state from Zedux atom
   const { isOffline } = useOffline();
@@ -88,8 +121,8 @@ export default function BookmarksScreen() {
   // Bookmark state from Zedux atom
   const { bookmarks: atomBookmarks, refreshBookmarks } = useBookmarks();
 
-  // Tracks when bookmarks were last validated so we don't hammer the network on every focus
-  const lastAvailabilityCheckRef = useRef<number>(0);
+  // When each bookmark was last validated, so we don't hammer the network on every focus
+  const checkedAtRef = useRef(new Map<string, number>());
 
   // State
   const [bookmarks, setBookmarks] = useState<BookmarkItem[]>([]);
@@ -110,14 +143,11 @@ export default function BookmarksScreen() {
   );
   const [viewMode, setViewMode] = useState<ViewMode>('grid');
   const [showSortOptions, setShowSortOptions] = useState(false);
-  const [allImageUrls, setAllImageUrls] = useState<string[]>([]);
   const [tabMeasurements, setTabMeasurements] = useState<
     { x: number; width: number }[]
   >([]);
   const [isSearchExpanded, setIsSearchExpanded] = useState(false);
-  const [bookmarkAvailability, setBookmarkAvailability] = useState<
-    Record<string, BookmarkAvailabilityState>
-  >({});
+  const [missingIds, setMissingIds] = useState<ReadonlySet<string>>(new Set());
   const [selectedMissingBookmark, setSelectedMissingBookmark] =
     useState<BookmarkItem | null>(null);
   const [isMissingBookmarkAlertVisible, setIsMissingBookmarkAlertVisible] =
@@ -214,14 +244,12 @@ export default function BookmarksScreen() {
       }
 
       setSectionData(sections);
-      setAllImageUrls(filtered.map((it) => it.imageUrl).filter(Boolean));
     },
     []
   );
 
   // Fetch bookmarks from atom state, filtering for offline if needed
   const fetchBookmarks = useCallback(async () => {
-    setIsLoading(true);
     try {
       // Refresh from storage to ensure we have latest data
       await refreshBookmarks();
@@ -234,6 +262,7 @@ export default function BookmarksScreen() {
 
   // Convert atom bookmarks to BookmarkItem format, filtering for offline
   useEffect(() => {
+    let isStale = false;
     const convertBookmarks = async () => {
       let items = atomBookmarks;
 
@@ -254,35 +283,36 @@ export default function BookmarksScreen() {
         items = filtered.filter((x): x is (typeof items)[number] => x !== null);
       }
 
-      const bookmarkItems: BookmarkItem[] = items.map((d) => ({
-        id: d.id,
-        title: d.title,
-        status: (d.bookmarkStatus as BookmarkStatus) || 'Reading',
-        lastReadChapter: d.lastReadChapter
-          ? `Chapter ${d.lastReadChapter}`
-          : 'Not started',
-        imageUrl: d.bannerImage || '',
-        lastUpdated: d.lastUpdated ?? 0,
-      }));
+      const bookmarkItems: BookmarkItem[] = items.map((d) => {
+        const lastRead = resolveLastReadChapter(
+          d.lastReadChapter,
+          undefined,
+          d.readChapters
+        );
+        return {
+          id: d.id,
+          title: d.title,
+          status: (d.bookmarkStatus as BookmarkStatus) || 'Reading',
+          lastReadChapter: lastRead ? `Chapter ${lastRead}` : 'Not started',
+          imageUrl: d.bannerImage || '',
+          lastUpdated: d.lastUpdated ?? 0,
+        };
+      });
 
-      setBookmarks(bookmarkItems);
+      if (!isStale) setBookmarks(bookmarkItems);
     };
 
     convertBookmarks();
+    return () => {
+      isStale = true;
+    };
   }, [atomBookmarks, isOffline]);
 
-  useEffect(() => {
-    const activeBookmarkIds = new Set(
-      atomBookmarks.map((bookmark) => bookmark.id)
-    );
-    setBookmarkAvailability((previous) =>
-      Object.fromEntries(
-        Object.entries(previous).filter(([bookmarkId]) =>
-          activeBookmarkIds.has(bookmarkId)
-        )
-      )
-    );
-  }, [atomBookmarks]);
+  // All covers, not the filtered ones: each lookup scans the cover cache.
+  const allImageUrls = useMemo(
+    () => bookmarks.map((it) => it.imageUrl).filter(Boolean),
+    [bookmarks]
+  );
 
   // Refresh bookmarks when offline status changes
   React.useEffect(() => {
@@ -318,64 +348,44 @@ export default function BookmarksScreen() {
       let isCancelled = false;
 
       const validateBookmarks = async () => {
-        if (isOffline || atomBookmarks.length === 0) {
+        if (isOffline) {
           return;
         }
 
-        const now = Date.now();
-        if (
-          now - lastAvailabilityCheckRef.current <
-          AVAILABILITY_CHECK_TTL_MS
-        ) {
-          return;
-        }
-        lastAvailabilityCheckRef.current = now;
-
-        const results: {
-          id: string;
-          status: Awaited<ReturnType<typeof checkMangaAvailability>>;
-        }[] = [];
-
-        for (const bookmark of atomBookmarks) {
+        for (const { id } of atomBookmarks) {
           if (isCancelled) {
             return;
           }
 
-          results.push({
-            id: bookmark.id,
-            status: await checkMangaAvailability(bookmark.id),
+          const now = Date.now();
+          if (
+            now - (checkedAtRef.current.get(id) ?? 0) <
+            AVAILABILITY_CHECK_TTL_MS
+          ) {
+            continue;
+          }
+          checkedAtRef.current.set(id, now);
+
+          const status = await checkMangaAvailability(id);
+          // The site is not answering: don't try the rest of the library too.
+          if (status === 'unknown') {
+            return;
+          }
+
+          setMissingIds((previous) => {
+            const isMissing = status === 'missing';
+            if (previous.has(id) === isMissing) {
+              return previous;
+            }
+            const next = new Set(previous);
+            if (isMissing) {
+              next.add(id);
+            } else {
+              next.delete(id);
+            }
+            return next;
           });
         }
-
-        if (isCancelled) {
-          return;
-        }
-
-        setBookmarkAvailability((previous) => {
-          const nextState: Record<string, BookmarkAvailabilityState> = {};
-
-          results.forEach(({ id, status }) => {
-            if (status === 'missing') {
-              nextState[id] = 'missing';
-              return;
-            }
-
-            if (status === 'exists') {
-              nextState[id] = 'available';
-              return;
-            }
-
-            nextState[id] = previous[id] === 'missing' ? 'missing' : 'unknown';
-          });
-
-          const previousIds = Object.keys(previous);
-          const nextIds = Object.keys(nextState);
-          const hasSameShape =
-            previousIds.length === nextIds.length &&
-            nextIds.every((id) => previous[id] === nextState[id]);
-
-          return hasSameShape ? previous : nextState;
-        });
       };
 
       validateBookmarks();
@@ -395,26 +405,6 @@ export default function BookmarksScreen() {
     height: sortOptionsHeight.value,
     overflow: 'hidden',
   }));
-
-  // Animated style for sliding bubble indicator
-  const bubbleAnimStyle = useAnimatedStyle(() => {
-    if (tabMeasurements.length < SECTIONS.length) {
-      return { opacity: 0 };
-    }
-    const progress = -translateX.value / SCREEN_WIDTH;
-    const inputRange = SECTIONS.map((_, i) => i);
-    const xOutputRange = tabMeasurements.map((m) => m.x);
-    const widthOutputRange = tabMeasurements.map((m) => m.width);
-
-    const x = interpolate(progress, inputRange, xOutputRange, 'clamp');
-    const width = interpolate(progress, inputRange, widthOutputRange, 'clamp');
-
-    return {
-      transform: [{ translateX: x }],
-      width,
-      opacity: 1,
-    };
-  });
 
   // Handler for measuring tab buttons
   const handleTabLayout = useCallback(
@@ -464,7 +454,7 @@ export default function BookmarksScreen() {
 
   const handleBookmarkPress = useCallback(
     (item: BookmarkItem) => {
-      if (bookmarkAvailability[item.id] === 'missing') {
+      if (missingIds.has(item.id)) {
         handleMissingBookmarkPress(item);
         return;
       }
@@ -479,7 +469,7 @@ export default function BookmarksScreen() {
         'bookmarks'
       );
     },
-    [bookmarkAvailability, handleMissingBookmarkPress, router]
+    [missingIds, handleMissingBookmarkPress, router]
   );
 
   const handleMissingBookmarkSearch = useCallback(() => {
@@ -508,7 +498,7 @@ export default function BookmarksScreen() {
       );
     } else {
       setShowSortOptions(true);
-      const height = SORT_OPTIONS.length * 40 + 10;
+      const height = SORT_OPTIONS.length * SORT_ROW_HEIGHT + 10;
       sortOptionsHeight.value = withTiming(height, { duration: 200 });
     }
   }, [showSortOptions, sortOptionsHeight]);
@@ -521,6 +511,22 @@ export default function BookmarksScreen() {
       );
     },
     [sortOptionsHeight]
+  );
+
+  // Android Back closes the open menu or search before it leaves the tab.
+  useFocusEffect(
+    useCallback(() => {
+      if (!showSortOptions && !isSearchExpanded) return;
+      const backHandler = BackHandler.addEventListener(
+        'hardwareBackPress',
+        () => {
+          if (showSortOptions) toggleSortOptions();
+          else toggleSearch();
+          return true;
+        }
+      );
+      return () => backHandler.remove();
+    }, [showSortOptions, isSearchExpanded, toggleSortOptions, toggleSearch])
   );
 
   const toggleView = useCallback(async () => {
@@ -549,16 +555,22 @@ export default function BookmarksScreen() {
     ref?.scrollToOffset({ offset: 0, animated: false });
   }, []);
 
-  useDerivedValue(() => {
-    const idx = Math.max(
-      0,
-      Math.min(
-        SECTIONS.length - 1,
-        Math.round(-translateX.value / SCREEN_WIDTH)
-      )
-    );
-    runOnJS(updateAfterIndexChange)(idx);
-  });
+  useAnimatedReaction(
+    () =>
+      Math.max(
+        0,
+        Math.min(
+          SECTIONS.length - 1,
+          Math.round(-translateX.value / SCREEN_WIDTH)
+        )
+      ),
+    (idx, previousIdx) => {
+      // Not on every frame of a pan: this scrolls the section to its top.
+      if (idx !== previousIdx) {
+        runOnJS(updateAfterIndexChange)(idx);
+      }
+    }
+  );
 
   const goToIndex = useCallback(
     (index: number) => {
@@ -628,14 +640,16 @@ export default function BookmarksScreen() {
   const renderBookmarkItem = useCallback(
     (info: ListRenderItemInfo<BookmarkItem>) => {
       const item = info.item;
-      const isMissing = bookmarkAvailability[item.id] === 'missing';
+      const isMissing = missingIds.has(item.id);
+      // Only the first screenful cascades in. A delay per index would leave
+      // rows further down blank for seconds.
+      const entering = FadeInDown.delay(
+        Math.min(info.index, 10) * 30
+      ).springify();
 
       if (viewMode === 'grid') {
         return (
-          <Animated.View
-            entering={FadeInDown.delay(info.index * 30).springify()}
-            style={styles.bookmarkCardWrapper}
-          >
+          <Animated.View entering={entering} style={styles.bookmarkCardWrapper}>
             <View style={styles.bookmarkCardContent}>
               <MangaCard
                 title={item.title}
@@ -644,13 +658,7 @@ export default function BookmarksScreen() {
                 lastReadChapter={item.lastReadChapter}
                 context="bookmark"
                 mangaId={item.id}
-                onBookmarkChange={(_mangaId, newStatus) => {
-                  if (newStatus === null) {
-                    fetchBookmarks();
-                  } else {
-                    fetchBookmarks();
-                  }
-                }}
+                onBookmarkChange={fetchBookmarks}
               />
               {isMissing ? (
                 <View
@@ -658,11 +666,7 @@ export default function BookmarksScreen() {
                   style={styles.missingOverlay}
                   testID={`missing-bookmark-overlay-${item.id}`}
                 >
-                  <Ionicons
-                    name="warning-outline"
-                    size={22}
-                    color={colors.card}
-                  />
+                  <Ionicons name="warning-outline" size={22} color="#FFFFFF" />
                   <Text style={styles.missingOverlayTitle}>
                     Listing missing
                   </Text>
@@ -677,7 +681,7 @@ export default function BookmarksScreen() {
       }
 
       return (
-        <Animated.View entering={FadeInDown.delay(info.index * 30).springify()}>
+        <Animated.View entering={entering}>
           <TouchableOpacity
             style={styles.listItem}
             onPress={() => handleBookmarkPress(item)}
@@ -685,20 +689,14 @@ export default function BookmarksScreen() {
           >
             <View style={styles.listItemImageContainer}>
               <MangaCard
-                title=""
+                title={item.title}
                 imageUrl={item.imageUrl}
-                onPress={() => {}}
+                onPress={() => handleBookmarkPress(item)}
                 lastReadChapter={null}
                 style={styles.listItemImage}
                 context="bookmark"
                 mangaId={item.id}
-                onBookmarkChange={(_mangaId, newStatus) => {
-                  if (newStatus === null) {
-                    fetchBookmarks();
-                  } else {
-                    fetchBookmarks();
-                  }
-                }}
+                onBookmarkChange={fetchBookmarks}
               />
             </View>
             <View style={styles.listItemContent}>
@@ -718,11 +716,7 @@ export default function BookmarksScreen() {
                 style={styles.missingOverlay}
                 testID={`missing-bookmark-overlay-${item.id}`}
               >
-                <Ionicons
-                  name="warning-outline"
-                  size={22}
-                  color={colors.card}
-                />
+                <Ionicons name="warning-outline" size={22} color="#FFFFFF" />
                 <Text style={styles.missingOverlayTitle}>Listing missing</Text>
                 <Text style={styles.missingOverlaySubtitle}>
                   Tap to search and replace
@@ -734,12 +728,11 @@ export default function BookmarksScreen() {
       );
     },
     [
-      bookmarkAvailability,
+      missingIds,
       viewMode,
       handleBookmarkPress,
       styles,
       colors.tabIconDefault,
-      colors.card,
       fetchBookmarks,
     ]
   );
@@ -772,6 +765,9 @@ export default function BookmarksScreen() {
           style={styles.sectionButton}
           onPress={() => changeSection(title)}
           activeOpacity={0.7}
+          accessibilityRole="tab"
+          accessibilityLabel={`${title}, ${count} manga`}
+          accessibilityState={{ selected: isActive }}
           onLayout={(e) => {
             const { x, width } = e.nativeEvent.layout;
             handleTabLayout(index, x, width);
@@ -780,7 +776,7 @@ export default function BookmarksScreen() {
           <Ionicons
             name={icon}
             size={18}
-            color={isActive ? colors.card : colors.text}
+            color={isActive ? colors.onPrimary : colors.text}
             style={styles.sectionButtonIcon}
           />
           <Text
@@ -809,6 +805,35 @@ export default function BookmarksScreen() {
     [activeSection, sectionData, changeSection, styles, colors, handleTabLayout]
   );
 
+  const getEmptyState = (
+    section: BookmarkStatus
+  ): Omit<React.ComponentProps<typeof StateMessage>, 'style'> => {
+    if (searchQuery) {
+      return {
+        icon: 'search-outline',
+        title: `No saved manga found for "${searchQuery}"`,
+        action: { label: 'Clear Search', onPress: handleClearSearch },
+      };
+    }
+    if (isOffline) {
+      return {
+        icon: 'cloud-offline-outline',
+        title: `Nothing downloaded in ${section}`,
+        message:
+          'Your other saved manga will be back when you are online again.',
+      };
+    }
+    return {
+      icon: 'bookmark-outline',
+      title: `Nothing in ${section} yet`,
+      message: 'Open a manga and tap its bookmark to add it to this list.',
+      action: {
+        label: 'Browse Manga',
+        onPress: () => router.navigate('/mangasearch'),
+      },
+    };
+  };
+
   // Loading state
   if (isLoading || isViewModeLoading) {
     return (
@@ -829,9 +854,7 @@ export default function BookmarksScreen() {
         {/* Header */}
         <View style={styles.header}>
           <View style={styles.headerTitleContainer}>
-            <Text style={styles.headerTitle}>
-              {isOffline ? 'Saved Manga (Offline)' : 'My Bookmarks'}
-            </Text>
+            <Text style={styles.headerTitle}>Saved</Text>
             {isOffline && (
               <View style={styles.offlineIndicator}>
                 <Ionicons
@@ -840,7 +863,7 @@ export default function BookmarksScreen() {
                   color={colors.primary}
                 />
                 <Text style={[styles.offlineText, { color: colors.primary }]}>
-                  Offline
+                  Offline: downloaded manga only
                 </Text>
               </View>
             )}
@@ -855,12 +878,14 @@ export default function BookmarksScreen() {
               onPress={toggleSearch}
               activeOpacity={0.7}
               accessibilityRole="button"
-              accessibilityLabel="Toggle search"
+              accessibilityLabel={
+                isSearchExpanded ? 'Close search' : 'Search saved manga'
+              }
             >
               <Ionicons
                 name={isSearchExpanded ? 'close' : 'search'}
                 size={22}
-                color={isSearchExpanded ? colors.card : colors.text}
+                color={isSearchExpanded ? colors.onPrimary : colors.text}
               />
             </TouchableOpacity>
             <TouchableOpacity
@@ -869,7 +894,8 @@ export default function BookmarksScreen() {
               onPress={toggleSortOptions}
               activeOpacity={0.7}
               accessibilityRole="button"
-              accessibilityLabel="Toggle sort options"
+              accessibilityLabel="Sort saved manga"
+              accessibilityState={{ expanded: showSortOptions }}
             >
               <Ionicons name="options-outline" size={22} color={colors.text} />
             </TouchableOpacity>
@@ -879,7 +905,9 @@ export default function BookmarksScreen() {
               onPress={toggleView}
               activeOpacity={0.7}
               accessibilityRole="button"
-              accessibilityLabel="Toggle view mode"
+              accessibilityLabel={
+                viewMode === 'grid' ? 'Show as list' : 'Show as grid'
+              }
             >
               <Ionicons
                 name={viewMode === 'grid' ? 'list-outline' : 'grid-outline'}
@@ -902,7 +930,7 @@ export default function BookmarksScreen() {
             <TextInput
               ref={searchInputRef}
               style={styles.searchInput}
-              placeholder="Search bookmarks..."
+              placeholder="Search saved manga"
               placeholderTextColor={colors.tabIconDefault}
               value={searchQuery}
               onChangeText={setSearchQuery}
@@ -912,6 +940,8 @@ export default function BookmarksScreen() {
                 onPress={handleClearSearch}
                 style={styles.clearButton}
                 hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                accessibilityRole="button"
+                accessibilityLabel="Clear search"
               >
                 <Ionicons
                   name="close-circle"
@@ -938,6 +968,8 @@ export default function BookmarksScreen() {
                   ]}
                   onPress={() => selectSort(opt.id)}
                   activeOpacity={0.7}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: sortOption === opt.id }}
                 >
                   <Ionicons
                     name={opt.icon as keyof typeof Ionicons.glyphMap}
@@ -975,7 +1007,14 @@ export default function BookmarksScreen() {
             contentContainerStyle={styles.sectionButtonsScroll}
           >
             <View style={styles.tabsWrapper}>
-              <Animated.View style={[styles.slidingBubble, bubbleAnimStyle]} />
+              {/* The tabs report their sizes one by one, in any order */}
+              {tabMeasurements.filter(Boolean).length === SECTIONS.length && (
+                <TabHighlight
+                  tabs={tabMeasurements}
+                  translateX={translateX}
+                  style={styles.slidingBubble}
+                />
+              )}
               {SECTIONS.map((section, index) =>
                 renderSectionButton(section, index)
               )}
@@ -990,28 +1029,10 @@ export default function BookmarksScreen() {
               {SECTIONS.map((sec) => (
                 <View key={sec} style={styles.page}>
                   {(sectionData[sec]?.length || 0) === 0 ? (
-                    <View style={styles.emptyStateContainer}>
-                      <Ionicons
-                        name="bookmark-outline"
-                        size={64}
-                        color={colors.tabIconDefault}
-                      />
-                      <Text style={styles.emptyStateText}>
-                        {searchQuery
-                          ? `No bookmarks found for "${searchQuery}"`
-                          : `No ${sec.toLowerCase()} manga found`}
-                      </Text>
-                      {searchQuery ? (
-                        <TouchableOpacity
-                          style={styles.clearSearchButton}
-                          onPress={handleClearSearch}
-                        >
-                          <Text style={styles.clearSearchButtonText}>
-                            Clear Search
-                          </Text>
-                        </TouchableOpacity>
-                      ) : null}
-                    </View>
+                    <StateMessage
+                      {...getEmptyState(sec)}
+                      style={styles.emptyStateContainer}
+                    />
                   ) : (
                     <Animated.FlatList
                       ref={(r: any) => {
@@ -1091,13 +1112,13 @@ const getStyles = (colors: typeof Colors.light) =>
       alignItems: 'center',
     },
     headerButton: {
-      width: 38,
-      height: 38,
-      borderRadius: 19,
+      width: 44,
+      height: 44,
+      borderRadius: 22,
       backgroundColor: colors.card,
       justifyContent: 'center',
       alignItems: 'center',
-      marginLeft: 10,
+      marginLeft: 8,
       shadowColor: '#000',
       shadowOffset: { width: 0, height: 1 },
       shadowOpacity: 0.1,
@@ -1156,9 +1177,8 @@ const getStyles = (colors: typeof Colors.light) =>
     sortOption: {
       flexDirection: 'row',
       alignItems: 'center',
-      paddingVertical: 9,
       paddingHorizontal: 15,
-      height: 40,
+      height: SORT_ROW_HEIGHT,
     },
     activeSortOption: {
       backgroundColor: colors.primary + '20',
@@ -1225,7 +1245,7 @@ const getStyles = (colors: typeof Colors.light) =>
       color: colors.text,
     },
     activeSectionButtonText: {
-      color: colors.card,
+      color: colors.onPrimary,
     },
     sectionCount: {
       backgroundColor: colors.border,
@@ -1243,7 +1263,7 @@ const getStyles = (colors: typeof Colors.light) =>
     sectionCountText: {
       fontSize: 10,
       fontWeight: '700',
-      color: colors.tabIconDefault,
+      color: colors.text,
     },
     activeSectionCountText: {
       color: colors.primary,
@@ -1335,14 +1355,14 @@ const getStyles = (colors: typeof Colors.light) =>
       marginTop: 8,
       fontSize: 16,
       fontWeight: '700',
-      color: colors.card,
+      color: '#FFFFFF',
       textAlign: 'center',
     },
     missingOverlaySubtitle: {
       marginTop: 4,
       fontSize: 13,
       fontWeight: '500',
-      color: colors.card + 'E6',
+      color: '#FFFFFF',
       textAlign: 'center',
     },
     loadingContainer: {
@@ -1358,29 +1378,7 @@ const getStyles = (colors: typeof Colors.light) =>
     },
     emptyStateContainer: {
       flex: 1,
-      justifyContent: 'center',
-      alignItems: 'center',
-      padding: 24,
-      marginTop: -50,
-    },
-    emptyStateText: {
-      fontSize: 17,
-      textAlign: 'center',
-      marginTop: 20,
-      marginBottom: 25,
-      color: colors.tabIconDefault,
-      lineHeight: 24,
-    },
-    clearSearchButton: {
-      backgroundColor: colors.primary,
-      paddingVertical: 10,
-      paddingHorizontal: 25,
-      borderRadius: 20,
-    },
-    clearSearchButtonText: {
-      color: colors.card,
-      fontWeight: '600',
-      fontSize: 15,
+      paddingBottom: 124,
     },
     headerTitleContainer: {
       flex: 1,

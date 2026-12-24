@@ -1,19 +1,22 @@
 import React, { useState, useCallback, useEffect, useRef } from 'react';
+import { Ionicons } from '@expo/vector-icons';
 import {
   Text,
+  View,
   TouchableOpacity,
   StyleSheet,
   type NativeSyntheticEvent,
   type TextLayoutEventData,
   type TextStyle,
 } from 'react-native';
+import { Colors } from '@/constants/Colors';
+import { useTheme } from '@/hooks/useTheme';
 
 interface ExpandableTextProps {
   text: string;
   initialLines?: number;
   style?: TextStyle;
   expandedStyle?: TextStyle;
-  stateKey?: string;
 }
 
 const ExpandableText: React.FC<ExpandableTextProps> = ({
@@ -22,6 +25,8 @@ const ExpandableText: React.FC<ExpandableTextProps> = ({
   style,
   expandedStyle,
 }) => {
+  const { actualTheme } = useTheme();
+  const colors = Colors[actualTheme];
   const [isExpanded, setIsExpanded] = useState(false);
   const [isTruncated, setIsTruncated] = useState(false);
   const textRef = useRef(text);
@@ -54,6 +59,11 @@ const ExpandableText: React.FC<ExpandableTextProps> = ({
       testID="expandable-text"
       activeOpacity={0.7}
       style={styles.container}
+      disabled={!isTruncated}
+      // Without it the hidden copy below is read out as well.
+      accessibilityLabel={text}
+      accessibilityRole={isTruncated ? 'button' : 'text'}
+      accessibilityState={isTruncated ? { expanded: isExpanded } : undefined}
     >
       {/* Hidden text to measure full height without affecting layout */}
       <Text
@@ -72,11 +82,16 @@ const ExpandableText: React.FC<ExpandableTextProps> = ({
         {text}
       </Text>
       {isTruncated && (
-        <Text
-          style={[styles.expandIndicator, { color: style?.color || '#666' }]}
-        >
-          {isExpanded ? '  ▲ Tap to collapse' : '  ▼ Tap to expand'}
-        </Text>
+        <View style={styles.toggle}>
+          <Text style={[styles.toggleText, { color: colors.primary }]}>
+            {isExpanded ? 'Show less' : 'Show more'}
+          </Text>
+          <Ionicons
+            name={isExpanded ? 'chevron-up' : 'chevron-down'}
+            size={16}
+            color={colors.primary}
+          />
+        </View>
       )}
     </TouchableOpacity>
   );
@@ -85,9 +100,6 @@ const ExpandableText: React.FC<ExpandableTextProps> = ({
 const styles = StyleSheet.create({
   container: {
     overflow: 'hidden',
-  },
-  expandableContainer: {
-    borderRadius: 4,
   },
   text: {
     fontSize: 16,
@@ -101,14 +113,15 @@ const styles = StyleSheet.create({
     top: 0,
     zIndex: -1,
   },
-  truncatedText: {
-    marginBottom: 2,
+  toggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingTop: 8,
   },
-  expandIndicator: {
-    fontSize: 12,
-    fontWeight: '500',
-    marginTop: 4,
-    opacity: 0.7,
+  toggleText: {
+    fontSize: 14,
+    fontWeight: '600',
   },
 });
 

@@ -5,6 +5,7 @@ import { MangaData } from '@/types/manga';
 import { logger } from '@/utils/logger';
 import { offlineCacheService } from '@/services/offlineCacheService';
 import { updateBookmarkIndex } from '@/services/bookmarkIndex';
+import { unbookmarkManga } from '@/services/bookmarkService';
 
 const MANGA_STORAGE_PREFIX = 'manga_';
 const BOOKMARK_KEYS_KEY = 'bookmarkKeys';
@@ -37,50 +38,41 @@ export const bookmarkListAtom = atom('bookmarkList', () => {
     lastUpdated: 0,
   });
 
+  const refreshBookmarks = async () => {
+    const log = logger();
+    try {
+      const raw = await AsyncStorage.getItem(BOOKMARK_KEYS_KEY);
+      const keys: string[] = raw ? JSON.parse(raw) : [];
+      const records = await AsyncStorage.multiGet(
+        keys.map((key) => key.replace('bookmark_', MANGA_STORAGE_PREFIX))
+      );
+      const bookmarks = records.flatMap(([, value]): MangaData[] => {
+        try {
+          const manga = value ? JSON.parse(value) : null;
+          // null means "taken out of the library"; the record keeps progress.
+          return manga && manga.bookmarkStatus !== null ? [manga] : [];
+        } catch {
+          return [];
+        }
+      });
+
+      store.setState({
+        bookmarks,
+        bookmarkKeys: keys,
+        lastUpdated: Date.now(),
+      });
+
+      log.info('Storage', 'Loaded bookmarks', { count: bookmarks.length });
+    } catch (error) {
+      log.error('Storage', 'Failed to load bookmarks', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  };
+
   // Load all bookmarks from AsyncStorage on initialization
   injectEffect(() => {
-    const loadBookmarks = async () => {
-      const log = logger();
-      try {
-        const raw = await AsyncStorage.getItem(BOOKMARK_KEYS_KEY);
-        const keys: string[] = raw ? JSON.parse(raw) : [];
-
-        const bookmarks = await Promise.all(
-          keys.map(async (key: string) => {
-            const id = key.replace('bookmark_', '');
-            if (!id) return null;
-            try {
-              const value = await AsyncStorage.getItem(
-                `${MANGA_STORAGE_PREFIX}${id}`
-              );
-              return value ? (JSON.parse(value) as MangaData) : null;
-            } catch {
-              return null;
-            }
-          })
-        );
-
-        const validBookmarks = bookmarks.filter(
-          (b): b is MangaData => b !== null
-        );
-
-        store.setState({
-          bookmarks: validBookmarks,
-          bookmarkKeys: keys,
-          lastUpdated: Date.now(),
-        });
-
-        log.info('Storage', 'Loaded bookmarks', {
-          count: validBookmarks.length,
-        });
-      } catch (error) {
-        log.error('Storage', 'Failed to load bookmarks', {
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
-    };
-
-    loadBookmarks();
+    void refreshBookmarks();
   }, []);
 
   const setBookmarkChanged = async () => {
@@ -149,74 +141,20 @@ export const bookmarkListAtom = atom('bookmarkList', () => {
   const removeBookmark = async (mangaId: string) => {
     const log = logger();
     try {
-      await AsyncStorage.removeItem(`${MANGA_STORAGE_PREFIX}${mangaId}`);
-
-      const bookmarkKey = `bookmark_${mangaId}`;
-      const updatedKeys = await updateBookmarkIndex((keys) =>
-        keys.filter((key) => key !== bookmarkKey)
-      );
-      const currentState = store.getState();
-
-      const updatedBookmarks = currentState.bookmarks.filter(
-        (b) => b.id !== mangaId
-      );
+      const updatedKeys = await unbookmarkManga(mangaId);
 
       store.setState({
-        bookmarks: updatedBookmarks,
+        bookmarks: store
+          .getState()
+          .bookmarks.filter((bookmark) => bookmark.id !== mangaId),
         bookmarkKeys: updatedKeys,
         lastUpdated: Date.now(),
       });
-
-      await setBookmarkChanged();
-
-      // Update offline cache
-      try {
-        await offlineCacheService.updateMangaBookmarkStatus(mangaId, false);
-      } catch {
-        // Non-critical
-      }
 
       log.info('Storage', 'Bookmark removed', { mangaId });
     } catch (error) {
       log.error('Storage', 'Failed to remove bookmark', {
         mangaId,
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
-  };
-
-  const refreshBookmarks = async () => {
-    const log = logger();
-    try {
-      const raw = await AsyncStorage.getItem(BOOKMARK_KEYS_KEY);
-      const keys: string[] = raw ? JSON.parse(raw) : [];
-
-      const bookmarks = await Promise.all(
-        keys.map(async (key: string) => {
-          const id = key.replace('bookmark_', '');
-          if (!id) return null;
-          try {
-            const value = await AsyncStorage.getItem(
-              `${MANGA_STORAGE_PREFIX}${id}`
-            );
-            return value ? (JSON.parse(value) as MangaData) : null;
-          } catch {
-            return null;
-          }
-        })
-      );
-
-      const validBookmarks = bookmarks.filter(
-        (b): b is MangaData => b !== null
-      );
-
-      store.setState({
-        bookmarks: validBookmarks,
-        bookmarkKeys: keys,
-        lastUpdated: Date.now(),
-      });
-    } catch (error) {
-      log.error('Storage', 'Failed to refresh bookmarks', {
         error: error instanceof Error ? error.message : String(error),
       });
     }

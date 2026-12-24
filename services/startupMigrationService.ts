@@ -3,8 +3,8 @@ import { migrateToNewStorage } from '@/services/settingsService';
 import {
   getMangaData,
   pruneStaleBookmarkIndexEntries,
-  removeBookmarkKeyFromIndex,
 } from '@/services/bookmarkService';
+import { mangaIdFromRecordKey } from '@/services/bookmarkIndex';
 import {
   extractHidFromCompositeId,
   hasAttemptedLegacyMigration,
@@ -15,13 +15,12 @@ import {
 } from '@/services/mangaIdMigrationService';
 import {
   isLegacyBookmarkSplitKey,
-  isLegacySplitStorageKey,
   isOrphanedLegacySplitKey,
 } from '@/utils/legacyStorageKeys';
 import { logger } from '@/utils/logger';
 
-const BOOKMARK_KEYS_KEY = 'bookmarkKeys';
 const STARTUP_MIGRATION_COMPLETED_KEY = 'startup_migration_completed_v1';
+const MAX_FAILED_LOOKUPS = 3;
 export { isLegacySplitStorageKey } from '@/utils/legacyStorageKeys';
 
 export type StartupMigrationPhase =
@@ -107,61 +106,17 @@ export async function markStartupMigrationCompleted(): Promise<void> {
   await AsyncStorage.setItem(STARTUP_MIGRATION_COMPLETED_KEY, 'true');
 }
 
-async function hasPersistedMangaData(id: string): Promise<boolean> {
-  return Boolean(await getMangaData(id));
-}
-
-async function hasLegacySplitStorageForId(
-  id: string,
-  allKeys: readonly string[]
-): Promise<boolean> {
-  const legacyId = id.trim();
-  if (!legacyId) {
-    return false;
-  }
-
-  return allKeys.some(
-    (key) =>
-      key === `bookmark_${legacyId}` ||
-      key === `title_${legacyId}` ||
-      key === `image_${legacyId}` ||
-      key === `manga_${legacyId}_read_chapters`
-  );
-}
-
-export async function needsMangaIdMigration(
-  id: string,
-  allKeys?: readonly string[]
-): Promise<boolean> {
+export async function needsMangaIdMigration(id: string): Promise<boolean> {
   const normalizedId = id.trim();
-  if (!normalizedId) {
+  // Decide from the ID first: a migrated library then costs no storage reads.
+  if (
+    !extractHidFromCompositeId(normalizedId) &&
+    !isLikelyLegacyMangaId(normalizedId)
+  ) {
     return false;
   }
 
-  if (await hasAttemptedLegacyMigration(normalizedId)) {
-    return false;
-  }
-
-  const keys = allKeys ?? (await AsyncStorage.getAllKeys());
-  const hasStoredManga = await hasPersistedMangaData(normalizedId);
-  const hasLegacySplitStorage = await hasLegacySplitStorageForId(
-    normalizedId,
-    keys
-  );
-
-  if (!hasStoredManga && !hasLegacySplitStorage) {
-    const raw = await AsyncStorage.getItem(BOOKMARK_KEYS_KEY);
-    const bookmarkKeys: string[] = raw ? JSON.parse(raw) : [];
-    if (!bookmarkKeys.includes(`bookmark_${normalizedId}`)) {
-      return false;
-    }
-  }
-
-  if (extractHidFromCompositeId(normalizedId)) {
-    return true;
-  }
-
-  return isLikelyLegacyMangaId(normalizedId);
+  return !(await hasAttemptedLegacyMigration(normalizedId));
 }
 
 export async function collectLegacyMangaIds(
@@ -169,60 +124,17 @@ export async function collectLegacyMangaIds(
 ): Promise<string[]> {
   const ids = new Set<string>();
 
+  // The bookmark index only lists manga that also have a record in allKeys.
   for (const key of allKeys) {
-    if (key.startsWith('bookmark_') && isLegacySplitStorageKey(key)) {
-      const id = key.replace('bookmark_', '');
-      if (await needsMangaIdMigration(id, allKeys)) {
-        ids.add(id);
-      }
-      continue;
-    }
-
-    if (!key.startsWith('manga_') || key.endsWith('_read_chapters')) {
-      continue;
-    }
-
-    const id = key.slice('manga_'.length);
-    if (await needsMangaIdMigration(id, allKeys)) {
+    const id = isLegacyBookmarkSplitKey(key)
+      ? key.replace('bookmark_', '')
+      : mangaIdFromRecordKey(key);
+    if (id && (await needsMangaIdMigration(id))) {
       ids.add(id);
     }
   }
 
-  try {
-    const raw = await AsyncStorage.getItem(BOOKMARK_KEYS_KEY);
-    const keys: string[] = raw ? JSON.parse(raw) : [];
-
-    for (const key of keys) {
-      const id = key.replace('bookmark_', '');
-      if (await needsMangaIdMigration(id, allKeys)) {
-        ids.add(id);
-      }
-    }
-  } catch (error) {
-    logger().warn(
-      'Storage',
-      'Failed to read bookmark index during migration scan',
-      {
-        error: error instanceof Error ? error.message : String(error),
-      }
-    );
-  }
-
   return Array.from(ids);
-}
-
-async function cleanupOrphanedLegacySplitKeys(
-  allKeys: readonly string[]
-): Promise<number> {
-  const keysToRemove = allKeys.filter((key) =>
-    isOrphanedLegacySplitKey(key, allKeys)
-  );
-
-  if (keysToRemove.length > 0) {
-    await AsyncStorage.multiRemove(keysToRemove);
-  }
-
-  return keysToRemove.length;
 }
 
 function countLegacyBookmarkSplitKeys(allKeys: readonly string[]): number {
@@ -232,20 +144,23 @@ function countLegacyBookmarkSplitKeys(allKeys: readonly string[]): number {
 export async function detectLegacyStorageNeeds(): Promise<LegacyStorageDetection> {
   await pruneStaleBookmarkIndexEntries();
 
-  let allKeys = await AsyncStorage.getAllKeys();
-  await cleanupOrphanedLegacySplitKeys(allKeys);
-  allKeys = await AsyncStorage.getAllKeys();
+  const allKeys = await AsyncStorage.getAllKeys();
+  const orphanedKeys = allKeys.filter((key) =>
+    isOrphanedLegacySplitKey(key, allKeys)
+  );
+  if (orphanedKeys.length > 0) {
+    await AsyncStorage.multiRemove(orphanedKeys);
+  }
 
-  if (await hasCompletedStartupMigration()) {
-    const staleLegacyIds = await collectLegacyMangaIds(allKeys);
-    if (staleLegacyIds.length > 0) {
-      await finalizeStartupMigration(staleLegacyIds);
-      allKeys = await AsyncStorage.getAllKeys();
+  let legacyMangaIds = await collectLegacyMangaIds(allKeys);
+  if (legacyMangaIds.length > 0 && (await hasCompletedStartupMigration())) {
+    for (const legacyId of legacyMangaIds) {
+      await markLegacyMigrationAttempted(legacyId);
     }
+    legacyMangaIds = [];
   }
 
   const legacyBookmarkKeyCount = countLegacyBookmarkSplitKeys(allKeys);
-  const legacyMangaIds = await collectLegacyMangaIds(allKeys);
   const needsStorageMigration = legacyBookmarkKeyCount > 0;
   const needsProviderIdMigration = legacyMangaIds.length > 0;
 
@@ -258,22 +173,9 @@ export async function detectLegacyStorageNeeds(): Promise<LegacyStorageDetection
   };
 }
 
-async function finalizeStartupMigration(
-  pendingLegacyIds: string[]
-): Promise<void> {
-  await pruneStaleBookmarkIndexEntries();
-
-  for (const legacyId of pendingLegacyIds) {
-    await markLegacyMigrationAttempted(legacyId);
-    await removeBookmarkKeyFromIndex(legacyId);
-  }
-
-  await markStartupMigrationCompleted();
-}
-
 async function migrateProviderMangaIds(
   legacyMangaIds: string[],
-  onProgress?: (progress: StartupMigrationProgress) => void
+  onProgress?: (progress: StartupMigrationProgress | null) => void
 ): Promise<{
   idsRemapped: number;
   idsKeptLocal: number;
@@ -283,10 +185,14 @@ async function migrateProviderMangaIds(
   let idsRemapped = 0;
   let idsKeptLocal = 0;
   let failures = 0;
+  let failedLookups = 0;
 
   if (legacyMangaIds.length === 0) {
     return { idsRemapped, idsKeptLocal, failures };
   }
+
+  // Looking up links can take long and needs no one to wait for it.
+  onProgress?.(null);
 
   for (let index = 0; index < legacyMangaIds.length; index += 1) {
     const legacyId = legacyMangaIds[index]!;
@@ -332,6 +238,15 @@ async function migrateProviderMangaIds(
         continue;
       }
 
+      if (resolution.action === 'local_only' && resolution.lookupFailed) {
+        failures += 1;
+        failedLookups += 1;
+        // The site looks down: let the user in and try again next start.
+        onProgress?.(null);
+        if (failedLookups === MAX_FAILED_LOOKUPS) break;
+        continue;
+      }
+
       await markLegacyMigrationAttempted(legacyId);
       idsKeptLocal += 1;
     } catch (error) {
@@ -347,26 +262,12 @@ async function migrateProviderMangaIds(
 }
 
 export async function runStartupMigration(
-  onProgress?: (progress: StartupMigrationProgress) => void
+  onProgress?: (progress: StartupMigrationProgress | null) => void
 ): Promise<StartupMigrationResult> {
   const log = logger();
   const initialDetection = await detectLegacyStorageNeeds();
 
   if (!initialDetection.needsMigration) {
-    return {
-      outcome: 'not_needed',
-      storageMigrated: 0,
-      idsRemapped: 0,
-      idsKeptLocal: 0,
-      failures: 0,
-    };
-  }
-
-  if (
-    (await hasCompletedStartupMigration()) &&
-    !initialDetection.needsStorageMigration
-  ) {
-    await finalizeStartupMigration(initialDetection.legacyMangaIds);
     return {
       outcome: 'not_needed',
       storageMigrated: 0,
@@ -415,8 +316,9 @@ export async function runStartupMigration(
 
   const didMigrate = storageMigrated > 0 || idsRemapped > 0;
 
-  if (failures === 0 || didMigrate) {
-    await finalizeStartupMigration(postStorageDetection.legacyMangaIds);
+  // Anything that failed is retried on the next start.
+  if (failures === 0) {
+    await markStartupMigrationCompleted();
   }
 
   if (failures > 0 && !didMigrate) {

@@ -73,11 +73,11 @@ import {
 import BackButton from '@/components/BackButton';
 import { GenreTag } from '@/components/GanreTag';
 import {
-  getLastReadChapter,
   getReadChapters,
   markChapterAsUnread,
 } from '@/services/readChapterService';
 import { chapterStorageService } from '@/services/chapterStorageService';
+import StateMessage from '@/components/StateMessage';
 import LastReadChapterBar from '@/components/LastReadChapterBar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useHapticFeedback } from '@/utils/haptics';
@@ -104,6 +104,7 @@ import MangaDetailHeaderSkeleton, {
 } from '@/components/MangaDetailHeaderSkeleton';
 import BatchDownloadBar from '@/components/BatchDownloadBar';
 import { downloadManagerService } from '@/services/downloadManager';
+import { downloadQueueService } from '@/services/downloadQueue';
 import { downloadStatusService } from '@/services/downloadStatusService';
 import { DownloadStatus } from '@/types/download';
 import { useParallaxScroll } from '@/components/ParallaxLayout';
@@ -137,10 +138,19 @@ import {
 } from '@/services/mangaOpenTrace';
 import { loadMangaOpenHeader } from '@/utils/mangaOpenNavigation';
 
+const LOAD_FAILED_MESSAGE = 'Check your connection, or try again later.';
+
 const AnimatedFlashList = Reanimated.createAnimatedComponent(FlashList) as any;
 const AnimatedCircle = Reanimated.createAnimatedComponent(Circle);
 const PROGRESS_RING_RADIUS = 20;
 const PROGRESS_RING_CIRCUMFERENCE = 2 * Math.PI * PROGRESS_RING_RADIUS;
+
+/** Reuse the previous array when nothing changed, so polling does not re-render. */
+const keepIfSame = (previous: string[], next: string[]): string[] =>
+  previous.length === next.length &&
+  previous.every((item, index) => item === next[index])
+    ? previous
+    : next;
 
 type BookmarkPopupConfig = {
   title: string;
@@ -308,7 +318,6 @@ export default function MangaDetailScreen() {
     flushOpenedHeaderPersistRef.current();
     lastPersistedTotalRef.current = null;
     loadGenerationRef.current += 1;
-    setLastReadChapter(null);
     setBookmarkStatus(null);
     setError(null);
     setSettledChapterMangaId(null);
@@ -343,7 +352,6 @@ export default function MangaDetailScreen() {
 
     setReadChapters([]);
     setBookmarkStatus(null);
-    setLastReadChapter(null);
     setError(null);
     setDownloadedChapters([]);
     setDownloadingChapters([]);
@@ -369,6 +377,9 @@ export default function MangaDetailScreen() {
   }, [id, previewId, routePreview]);
 
   const [error, setError] = useState<string | null>(null);
+  const errorRef = useRef(error);
+  errorRef.current = error;
+  const [loadRetryToken, setLoadRetryToken] = useState(0);
   const headerReady = hasLoadedMangaHeader(mangaDetails);
   const mangaOpenReady =
     Boolean(error) || (headerReady && hasSettledInitialChapters);
@@ -409,13 +420,10 @@ export default function MangaDetailScreen() {
   useEffect(() => {
     bookmarkStatusRef.current = bookmarkStatus;
   }, [bookmarkStatus]);
-  const [currentlyOpenSwipeable, setCurrentlyOpenSwipeable] =
-    useState<SwipeableMethods | null>(null);
   const currentlyOpenSwipeableRef = useRef<SwipeableMethods | null>(null);
-  const setCurrentlyOpenSwipeableStable = useCallback(
+  const setCurrentlyOpenSwipeable = useCallback(
     (swipeable: SwipeableMethods | null) => {
       currentlyOpenSwipeableRef.current = swipeable;
-      setCurrentlyOpenSwipeable(swipeable);
     },
     []
   );
@@ -528,6 +536,7 @@ export default function MangaDetailScreen() {
   const scrollProgressSV = useSharedValue(0);
   const scrollDirectionSV = useSharedValue(1);
   const lastScrollYSV = useSharedValue(0);
+  const listHeaderHeightSV = useSharedValue(0);
   const showScrollButtonSV = useSharedValue(0);
   const isNearBottomSV = useSharedValue(0);
 
@@ -554,11 +563,16 @@ export default function MangaDetailScreen() {
     showToastRef.current = showToast;
   }, [showToast]);
 
-  // Last chapter
-  const [lastReadChapter, setLastReadChapter] = useState<string | null>(null);
+  // Highest read chapter. Derived, so every path that changes readChapters keeps it current.
+  const lastReadChapter = useMemo(() => {
+    const highest = Math.max(
+      ...readChapters.map(Number.parseFloat).filter(Number.isFinite)
+    );
+    return Number.isFinite(highest) ? `Chapter ${highest}` : null;
+  }, [readChapters]);
 
   const continueChapter = useMemo(() => {
-    if (!lastReadChapter || lastReadChapter === 'Not started') return null;
+    if (!lastReadChapter) return null;
     const last = lastReadChapter.replace('Chapter ', '').trim();
     return (
       resolveAdjacentChapterNumber({
@@ -584,10 +598,13 @@ export default function MangaDetailScreen() {
       const chapters = await downloadStatusService.getDownloadedChapters(
         id as string
       );
-      setDownloadedChapters(chapters);
       downloadedChaptersRef.current = chapters;
+      setDownloadedChapters((prev) => keepIfSame(prev, chapters));
       setDownloadingChapters((prev) =>
-        prev.filter((chapter) => !chapters.includes(chapter))
+        keepIfSame(
+          prev,
+          prev.filter((chapter) => !chapters.includes(chapter))
+        )
       );
     } catch (refreshError) {
       logger().error('Storage', 'Error loading downloaded chapters', {
@@ -608,7 +625,7 @@ export default function MangaDetailScreen() {
       );
 
       if (!isDownloading) {
-        setDownloadingChapters([]);
+        setDownloadingChapters((prev) => keepIfSame(prev, []));
         return;
       }
 
@@ -632,7 +649,7 @@ export default function MangaDetailScreen() {
           (chapter) => !downloadedSet.has(chapter)
         );
         const combined = new Set([...carryOver, ...activeChapterNumbers]);
-        return Array.from(combined);
+        return keepIfSame(previous, Array.from(combined));
       });
     } catch (refreshError) {
       logger().error('Storage', 'Error loading active downloads', {
@@ -685,6 +702,11 @@ export default function MangaDetailScreen() {
     const pagination = chapterPaginationRef.current;
     const detailsWithPagination = {
       ...details,
+      // nextPage may already be past page 1: store the pages it has skipped too.
+      chapters: appendUniqueChapters(
+        details.chapters ?? [],
+        pagination.chapters
+      ),
       ...(hasChapters
         ? {
             chapterPagination: {
@@ -970,7 +992,10 @@ export default function MangaDetailScreen() {
       try {
         const cachedBeforeRefresh =
           await offlineCacheService.getCachedMangaDetails(mangaId);
-        if (shouldSkipBackgroundNetworkRefresh(cachedBeforeRefresh?.cachedAt)) {
+        if (
+          cachedBeforeRefresh?.chapters?.length &&
+          shouldSkipBackgroundNetworkRefresh(cachedBeforeRefresh.cachedAt)
+        ) {
           return;
         }
 
@@ -983,6 +1008,18 @@ export default function MangaDetailScreen() {
         persistOpenedHeaderRef.current(mangaId, freshDetails);
         setSettledChapterMangaId(mangaId);
       } catch (backgroundError) {
+        // A title opened from a card has only its name and cover to show.
+        if (
+          !shouldCancelFetch() &&
+          chapterPaginationRef.current.chapters.length === 0
+        ) {
+          setError(
+            isRateLimitError(backgroundError)
+              ? RATE_LIMIT_NO_CACHE_MESSAGE
+              : LOAD_FAILED_MESSAGE
+          );
+        }
+
         if (isRateLimitError(backgroundError)) {
           log.warn(
             'Service',
@@ -1031,16 +1068,12 @@ export default function MangaDetailScreen() {
           hadInstantContent = true;
           hasInstantContentRef.current = true;
           setIsLoading(false);
-          persistOpenedHeaderRef.current(mangaId, hydration.details);
         }
 
         if (hydration.mangaData) {
           const progress = consolidateBookmarkProgress(hydration.mangaData);
           setReadChapters(progress.readChapters);
           setBookmarkStatus(progress.bookmarkStatus);
-          if (progress.lastReadChapter) {
-            setLastReadChapter(progress.lastReadChapter);
-          }
           const savedHideExtras = Boolean(
             hydration.mangaData.hideExtraChapters
           );
@@ -1080,7 +1113,6 @@ export default function MangaDetailScreen() {
 
         applyMangaDetailsForIdRef.current(mangaId, cachedDetails);
         applyCachedChapterPaginationRef.current(cachedDetails);
-        persistOpenedHeaderRef.current(mangaId, cachedDetails);
         if ((cachedDetails.chapters?.length ?? 0) > 0) {
           setSettledChapterMangaId(mangaId);
         }
@@ -1141,22 +1173,36 @@ export default function MangaDetailScreen() {
             async () => {
               const cachedDetails =
                 await offlineCacheService.getCachedMangaDetails(id as string);
-              if (!cachedDetails) {
+              const downloadedChapterList =
+                await chapterStorageService.getDownloadedChapters(id as string);
+              if (!cachedDetails && downloadedChapterList.length === 0) {
                 throw new Error(
                   'No cached manga details available for offline viewing'
                 );
               }
 
-              const downloadedChapterList =
-                await chapterStorageService.getDownloadedChapters(id as string);
-              const filteredChapters =
-                cachedDetails.chapters?.filter((chapter) =>
-                  downloadedChapterList.includes(chapter.number)
-                ) || [];
+              // Downloads outlive the details cache: list them without it.
+              const filteredChapters = cachedDetails
+                ? cachedDetails.chapters?.filter((chapter) =>
+                    downloadedChapterList.includes(chapter.number)
+                  ) || []
+                : [...downloadedChapterList]
+                    .sort((a, b) => parseFloat(b) - parseFloat(a))
+                    .map((number) => ({
+                      number,
+                      title: `Chapter ${number}`,
+                      date: '',
+                      url: '',
+                    }));
 
               if (!shouldCancelFetch()) {
                 applyMangaDetailsForIdRef.current(mangaId, {
-                  ...cachedDetails,
+                  ...(cachedDetails ??
+                    mangaRoutePreviewDetails(
+                      mangaId,
+                      routeTitleRef.current,
+                      routeImageUrlRef.current
+                    )),
                   chapters: filteredChapters,
                 });
                 setSettledChapterMangaId(mangaId);
@@ -1193,7 +1239,6 @@ export default function MangaDetailScreen() {
           if (cachedDetails && !shouldCancelFetch()) {
             applyMangaDetailsForIdRef.current(mangaId, cachedDetails);
             applyCachedChapterPaginationRef.current(cachedDetails);
-            persistOpenedHeaderRef.current(mangaId, cachedDetails);
             setIsLoading(false);
             if ((cachedDetails.chapters?.length ?? 0) > 0) {
               setSettledChapterMangaId(mangaId);
@@ -1219,10 +1264,9 @@ export default function MangaDetailScreen() {
           await measurePhase(
             MANGA_DETAIL_LOAD_PHASES.READ_PROGRESS,
             async () => {
-              const [chapters, status, lastChapter] = await Promise.all([
+              const [chapters, status] = await Promise.all([
                 getReadChapters(id as string),
                 fetchBookmarkStatus(id as string),
-                getLastReadChapter(id as string),
               ]);
 
               if (!isMounted) {
@@ -1231,7 +1275,6 @@ export default function MangaDetailScreen() {
 
               setReadChapters(chapters);
               setBookmarkStatus(status);
-              setLastReadChapter(lastChapter);
             },
             phaseTimings
           );
@@ -1278,7 +1321,7 @@ export default function MangaDetailScreen() {
           error,
         });
         if (isMounted) {
-          setError('Failed to load manga details. Please try again.');
+          setError(LOAD_FAILED_MESSAGE);
         }
       } finally {
         if (isMounted) {
@@ -1292,7 +1335,20 @@ export default function MangaDetailScreen() {
     return () => {
       isMounted = false;
     };
-  }, [id]);
+  }, [id, loadRetryToken]);
+
+  const retryLoad = useCallback(() => {
+    setError(null);
+    setIsLoading(true);
+    setLoadRetryToken((token) => token + 1);
+  }, []);
+
+  // A failed load recovers by itself once the connection is back.
+  useEffect(() => {
+    if (!isOffline && errorRef.current) {
+      retryLoad();
+    }
+  }, [isOffline, retryLoad]);
 
   useFocusEffect(
     useCallback(() => {
@@ -1311,15 +1367,11 @@ export default function MangaDetailScreen() {
           return;
         }
         try {
-          const [chapters, lastChapter] = await Promise.all([
-            getReadChapters(id),
-            getLastReadChapter(id),
-          ]);
+          const chapters = await getReadChapters(id);
           if (isCancelled) {
             return;
           }
           setReadChapters(chapters);
-          setLastReadChapter(lastChapter);
         } catch (error) {
           logger().warn('Storage', 'Failed to refresh read progress on focus', {
             mangaId: id,
@@ -1328,94 +1380,92 @@ export default function MangaDetailScreen() {
         }
       };
 
-      // Immediate sync on focus, then periodic sync while focused.
+      // Sync on focus, then whenever a download changes state.
       syncDownloadState();
       void syncReadProgress();
-      const intervalId = setInterval(syncDownloadState, 2000);
+      const unsubscribe =
+        downloadQueueService.addStatusListener(syncDownloadState);
 
       return () => {
         isCancelled = true;
-        clearInterval(intervalId);
+        unsubscribe();
       };
     }, [id, refreshDownloadedChapters, refreshDownloadingChapters])
   );
+
+  const loadAllChapters = useCallback(async () => {
+    if (chapterPaginationRef.current.hasMore && !isOfflineRef.current) {
+      showToast({ message: 'Loading older chapters…', type: 'info' });
+      await latestRef.current.ensureAllChaptersLoaded();
+    }
+    return chapterPaginationRef.current.chapters;
+  }, [showToast]);
 
   const handleSaveBookmark = useCallback(
     async (status: BookmarkStatus) => {
       if (!mangaDetails) return;
       const previousStatus = bookmarkStatus;
-      try {
-        await saveBookmark(
-          id as string,
-          status,
-          mangaDetails,
-          readChapters,
-          setBookmarkStatus,
-          setIsBookmarkPopupVisible,
-          setReadChapters
-        );
+      const isSaved = await saveBookmark(
+        id as string,
+        status,
+        mangaDetails,
+        readChapters,
+        setBookmarkStatus,
+        setIsBookmarkPopupVisible,
+        setReadChapters,
+        loadAllChapters
+      );
+      // saveBookmark has already told the user.
+      if (!isSaved) return;
 
-        // Show success toast
-        const statusIcons: Record<
-          BookmarkStatus,
-          | 'book-outline'
-          | 'book'
-          | 'pause-circle-outline'
-          | 'checkmark-circle-outline'
-        > = {
-          'To Read': 'book-outline',
-          Reading: 'book',
-          'On Hold': 'pause-circle-outline',
-          Read: 'checkmark-circle-outline',
-        };
-        const shortTitle =
-          mangaDetails.title.length > 20
-            ? mangaDetails.title.substring(0, 20) + '…'
-            : mangaDetails.title;
-        showToast({
-          message: previousStatus
-            ? `${shortTitle} → ${status}`
-            : `${shortTitle} added to ${status}`,
-          icon: statusIcons[status],
-          type: 'success',
-        });
-      } catch (error) {
-        console.error('Error saving bookmark:', error);
-        showToast({
-          message: 'Failed to update bookmark',
-          type: 'error',
-        });
-      }
+      const statusIcons: Record<
+        BookmarkStatus,
+        | 'book-outline'
+        | 'book'
+        | 'pause-circle-outline'
+        | 'checkmark-circle-outline'
+      > = {
+        'To Read': 'book-outline',
+        Reading: 'book',
+        'On Hold': 'pause-circle-outline',
+        Read: 'checkmark-circle-outline',
+      };
+      const shortTitle =
+        mangaDetails.title.length > 20
+          ? mangaDetails.title.substring(0, 20) + '…'
+          : mangaDetails.title;
+      showToast({
+        message: previousStatus
+          ? `${shortTitle} → ${status}`
+          : `${shortTitle} added to ${status}`,
+        icon: statusIcons[status],
+        type: 'success',
+      });
     },
-    [id, mangaDetails, readChapters, bookmarkStatus, showToast]
+    [id, mangaDetails, readChapters, bookmarkStatus, showToast, loadAllChapters]
   );
 
   const handleRemoveBookmark = useCallback(async () => {
-    try {
-      await removeBookmark(
-        id as string,
-        setBookmarkStatus,
-        setIsBookmarkPopupVisible
-      );
-
-      // Show success toast
-      const shortTitle = mangaDetails?.title
-        ? mangaDetails.title.length > 20
-          ? mangaDetails.title.substring(0, 20) + '…'
-          : mangaDetails.title
-        : 'Manga';
-      showToast({
-        message: `${shortTitle} removed from bookmarks`,
-        icon: 'trash-outline',
-        type: 'info',
-      });
-    } catch (error) {
-      console.error('Error removing bookmark:', error);
-      showToast({
-        message: 'Failed to remove bookmark',
-        type: 'error',
-      });
+    const isRemoved = await removeBookmark(
+      id as string,
+      setBookmarkStatus,
+      setIsBookmarkPopupVisible
+    );
+    if (!isRemoved) {
+      showToast({ message: 'Failed to remove bookmark', type: 'error' });
+      return;
     }
+
+    const shortTitle = mangaDetails?.title
+      ? mangaDetails.title.length > 20
+        ? mangaDetails.title.substring(0, 20) + '…'
+        : mangaDetails.title
+      : 'Manga';
+    showToast({
+      message: `${shortTitle} removed from bookmarks`,
+      icon: 'trash-outline',
+      type: 'info',
+    });
   }, [id, showToast, mangaDetails?.title]);
 
   const handleBookmark = useCallback(() => {
@@ -1444,11 +1494,17 @@ export default function MangaDetailScreen() {
     (chapterNumber: string) => {
       haptics.onLongPress();
 
+      // Memoized rows keep the handler from their last render, so read live values.
+      const { readChapters, mangaDetails } = latestRef.current;
+      const target = {
+        ...mangaDetails,
+        chapters: chapterPaginationRef.current.chapters,
+      };
       const isRead = readChapters.includes(chapterNumber);
       const config = getChapterLongPressAlertConfig(
         isRead,
         chapterNumber,
-        mangaDetails,
+        target,
         id as string,
         readChapters,
         setReadChapters,
@@ -1477,11 +1533,22 @@ export default function MangaDetailScreen() {
         }
       );
       if (config) {
-        setAlertConfig(config);
+        setAlertConfig({
+          ...config,
+          options: config.options.map((option) => ({
+            ...option,
+            onPress: async () => {
+              if (option.text === 'Yes') {
+                target.chapters = await loadAllChapters();
+              }
+              await option.onPress();
+            },
+          })),
+        });
         setIsAlertVisible(true);
       }
     },
-    [haptics, readChapters, mangaDetails, id, showToast]
+    [haptics, id, showToast, loadAllChapters]
   );
 
   const handleMarkAsUnread = useCallback(
@@ -1490,24 +1557,8 @@ export default function MangaDetailScreen() {
       // each other (setting the awaited result would briefly revert a later tap).
       setReadChapters((prev) => prev.filter((ch) => ch !== chapterNumber));
 
-      if (currentlyOpenSwipeable) {
-        currentlyOpenSwipeable.close();
-        setCurrentlyOpenSwipeable(null);
-      }
-
       try {
-        const result = await markChapterAsUnread(
-          id as string,
-          chapterNumber,
-          readChapters
-        );
-
-        // Writes are queued per manga, so the last result to land is current.
-        if (result.newLastReadChapter) {
-          setLastReadChapter(`Chapter ${result.newLastReadChapter}`);
-        } else {
-          setLastReadChapter('Not started');
-        }
+        await markChapterAsUnread(id as string, chapterNumber, []);
 
         // Show success toast
         const shortTitle = mangaDetails?.title
@@ -1528,7 +1579,7 @@ export default function MangaDetailScreen() {
         });
       }
     },
-    [id, readChapters, currentlyOpenSwipeable, showToast, mangaDetails?.title]
+    [id, showToast, mangaDetails?.title]
   );
 
   const handleDeleteDownload = useCallback(
@@ -1988,12 +2039,13 @@ export default function MangaDetailScreen() {
             if (!current || current.id !== mangaId) {
               return current;
             }
+            const merged = appendUniqueChapters(current.chapters, chapters);
             return {
               ...current,
-              chapters,
+              chapters: merged,
               totalChapters: Math.max(
                 current.totalChapters ?? 0,
-                chapters.length
+                merged.length
               ),
             };
           });
@@ -2012,19 +2064,6 @@ export default function MangaDetailScreen() {
         return false;
       }
 
-      setFetchedDetails((current) => {
-        if (!current || current.id !== mangaId) {
-          return current;
-        }
-        return {
-          ...current,
-          chapters: result.chapters,
-          totalChapters: Math.max(
-            current.totalChapters ?? 0,
-            result.chapters.length
-          ),
-        };
-      });
       setNextChapterPage(result.nextPage);
       setHasMoreChapters(result.hasMore);
       chapterPaginationRef.current = {
@@ -2064,12 +2103,17 @@ export default function MangaDetailScreen() {
           if (!current || current.id !== mangaId) {
             return current;
           }
+          // A page-1 refresh may have added a newer chapter since the crawl began.
+          const chapters = appendUniqueChapters(
+            current.chapters,
+            result.chapters
+          );
           const nextDetails = {
             ...current,
-            chapters: result.chapters,
+            chapters,
             totalChapters: Math.max(
               current.totalChapters ?? 0,
-              result.chapters.length
+              chapters.length
             ),
           };
           void offlineCacheService.cacheMangaDetails(
@@ -2107,6 +2151,10 @@ export default function MangaDetailScreen() {
     }
   }, [id, isOffline, lastChapterPage]);
 
+  const latest = { readChapters, mangaDetails, ensureAllChaptersLoaded };
+  const latestRef = useRef(latest);
+  latestRef.current = latest;
+
   // Page 1 is enough for first paint. Once it is visible, fill the remainder sequentially in the background so long series become complete without the user having to reach the temporary end of every 60-item page.
   useEffect(() => {
     if (
@@ -2143,7 +2191,7 @@ export default function MangaDetailScreen() {
   ]);
 
   const handleLastReadChapterPress = useCallback(async () => {
-    if (!lastReadChapter || lastReadChapter === 'Not started') {
+    if (!lastReadChapter) {
       if (!mangaDetails?.chapters?.length || typeof id !== 'string') {
         return;
       }
@@ -2201,28 +2249,43 @@ export default function MangaDetailScreen() {
     [downloadingChapters]
   );
 
-  const totalChapterCount = useMemo(() => {
-    if (hideExtraChapters) {
-      return visibleChapters.length > 0
-        ? visibleChapters.length
-        : getReportedChapterCount(mangaDetails);
-    }
-    return getReportedChapterCount(mangaDetails);
-  }, [hideExtraChapters, visibleChapters.length, mangaDetails]);
+  // The site counts a chapter once per translation, so its total is only good
+  // until the whole list is here.
+  const countsListedChapters =
+    visibleChapters.length > 0 &&
+    (hideExtraChapters || (hasSettledInitialChapters && !hasMoreChapters));
+
+  const totalChapterCount = countsListedChapters
+    ? visibleChapters.length
+    : getReportedChapterCount(mangaDetails);
+
+  const readChapterCount = useMemo(
+    () =>
+      countsListedChapters
+        ? visibleChapters.filter((item) => readChaptersSet.has(item.number))
+            .length
+        : readChapters.length,
+    [
+      countsListedChapters,
+      visibleChapters,
+      readChaptersSet,
+      readChapters.length,
+    ]
+  );
 
   const readingProgress = useMemo(() => {
     if (!mangaDetails || totalChapterCount === 0) {
       return 0;
     }
-    return Math.round((readChapters.length / totalChapterCount) * 100);
-  }, [mangaDetails, readChapters.length, totalChapterCount]);
+    return Math.round((readChapterCount / totalChapterCount) * 100);
+  }, [mangaDetails, readChapterCount, totalChapterCount]);
 
   const remainingReadingTime = useMemo(() => {
     if (!mangaDetails || totalChapterCount === 0) return 0;
     const averageTimePerChapter = 7;
-    const unreadChapters = Math.max(totalChapterCount - readChapters.length, 0);
+    const unreadChapters = Math.max(totalChapterCount - readChapterCount, 0);
     return unreadChapters * averageTimePerChapter;
-  }, [mangaDetails, readChapters.length, totalChapterCount]);
+  }, [mangaDetails, readChapterCount, totalChapterCount]);
 
   const chapterListExtraData = useMemo(
     () => ({
@@ -2256,7 +2319,13 @@ export default function MangaDetailScreen() {
     }
     lastScrollYSV.value = offsetY;
 
-    const show = offsetY > 100 ? 1 : 0;
+    // Only over the chapter rows: above them it would cover the header's
+    // buttons, such as cancelling a batch download.
+    const show =
+      offsetY > 100 &&
+      offsetY + event.layoutMeasurement.height > listHeaderHeightSV.value + 160
+        ? 1
+        : 0;
     if (show !== showScrollButtonSV.value) {
       showScrollButtonSV.value = show;
       runOnJS(setShowScrollButton)(show === 1);
@@ -2318,17 +2387,17 @@ export default function MangaDetailScreen() {
       ? Number.parseFloat(normalizedLastReadChapter)
       : Number.NaN;
 
-    if (!mangaDetails?.chapters?.length || !normalizedLastReadChapter) {
+    if (!normalizedLastReadChapter) {
       return -1;
     }
 
-    return mangaDetails.chapters.findIndex(
+    return visibleChapters.findIndex(
       (chapter) =>
         chapter.number === normalizedLastReadChapter ||
         (Number.isFinite(parsedLastReadChapter) &&
           Number.parseFloat(chapter.number) === parsedLastReadChapter)
     );
-  }, [lastReadChapter, mangaDetails?.chapters]);
+  }, [lastReadChapter, visibleChapters]);
 
   const shouldUseDownAction = scrollDirection === 'down' && !isNearBottom;
 
@@ -2413,7 +2482,7 @@ export default function MangaDetailScreen() {
       if (!mangaDetails) return null;
 
       const isRead = readChaptersSet.has(chapter.number);
-      const isLastItem = index === mangaDetails.chapters.length - 1;
+      const isLastItem = index === visibleChapters.length - 1;
       const isCurrentlyLastRead =
         lastReadChapter === `Chapter ${chapter.number}`;
       const isDownloaded = downloadedChaptersSet.has(chapter.number);
@@ -2434,7 +2503,7 @@ export default function MangaDetailScreen() {
           colors={colors}
           styles={styles}
           getCurrentlyOpenSwipeable={getCurrentlyOpenSwipeable}
-          setCurrentlyOpenSwipeable={setCurrentlyOpenSwipeableStable}
+          setCurrentlyOpenSwipeable={setCurrentlyOpenSwipeable}
           mangaId={id as string}
           mangaTitle={mangaDetails?.title}
           showDownloadButton={true}
@@ -2468,6 +2537,7 @@ export default function MangaDetailScreen() {
     },
     [
       mangaDetails,
+      visibleChapters.length,
       readChaptersSet,
       downloadedChaptersSet,
       downloadingChaptersSet,
@@ -2478,7 +2548,7 @@ export default function MangaDetailScreen() {
       colors,
       styles,
       getCurrentlyOpenSwipeable,
-      setCurrentlyOpenSwipeableStable,
+      setCurrentlyOpenSwipeable,
       id,
       refreshDownloadingChapters,
       refreshDownloadedChapters,
@@ -2527,7 +2597,7 @@ export default function MangaDetailScreen() {
           <View style={styles.contentContainer}>
             <View style={styles.infoContainer}>
               {/* Reading Progress Bar */}
-              <View style={styles.progressContainer}>
+              <View>
                 <View style={styles.progressHeader}>
                   <Text style={styles.progressTitle}>Reading Progress </Text>
                   <Text style={styles.progressPercentage}>
@@ -2547,43 +2617,47 @@ export default function MangaDetailScreen() {
                     <Ionicons
                       name="book-outline"
                       size={14}
-                      color={colors.text}
+                      color={colors.secondaryText}
                     />{' '}
-                    {readChapters.length}/{totalChapterCount} chapters read
+                    {totalChapterCount > 0 || hasSettledInitialChapters
+                      ? `${readChapterCount}/${totalChapterCount} chapters read`
+                      : 'Loading chapters…'}
                   </Text>
-                  <Text style={styles.progressStat}>
-                    <Ionicons
-                      name="time-outline"
-                      size={14}
-                      color={colors.text}
-                    />{' '}
-                    ~{remainingReadingTime} min remaining
-                  </Text>
+                  {remainingReadingTime > 0 && (
+                    <Text style={styles.progressStat}>
+                      <Ionicons
+                        name="time-outline"
+                        size={14}
+                        color={colors.secondaryText}
+                      />{' '}
+                      ~{remainingReadingTime} min remaining
+                    </Text>
+                  )}
                 </View>
+                {hasLoadedMangaHeader(mangaDetails) ? (
+                  <LastReadChapterBar
+                    lastReadChapter={
+                      continueChapter
+                        ? `Chapter ${continueChapter}`
+                        : lastReadChapter
+                    }
+                    onPress={handleLastReadChapterPress}
+                    colors={colors}
+                  />
+                ) : null}
               </View>
 
               {hasLoadedMangaHeader(mangaDetails) ? (
                 <>
-                  <View style={styles.descriptionContainer}>
+                  <View>
                     <Text style={styles.sectionTitle}>Description</Text>
                     <ExpandableText
                       text={mangaDetails.description}
                       initialLines={3}
                       style={styles.description}
-                      stateKey={`description-${id}`}
-                    />
-                    <LastReadChapterBar
-                      lastReadChapter={
-                        continueChapter
-                          ? `Chapter ${continueChapter}`
-                          : lastReadChapter
-                      }
-                      onPress={handleLastReadChapterPress}
-                      colors={colors}
-                      readChapters={readChapters}
                     />
                   </View>
-                  <View style={styles.detailsContainer}>
+                  <View>
                     <Text style={styles.sectionTitle}>Details</Text>
                     <View style={styles.detailRow}>
                       <Text style={styles.detailLabel}>Author</Text>
@@ -2621,7 +2695,13 @@ export default function MangaDetailScreen() {
               )}
             </View>
           </View>
-          <View style={styles.chaptersContainer}>
+          <View
+            style={styles.chaptersContainer}
+            onLayout={(event) => {
+              const { y, height } = event.nativeEvent.layout;
+              listHeaderHeightSV.value = y + height;
+            }}
+          >
             <BatchDownloadBar
               mangaId={id as string}
               mangaTitle={mangaDetails.title}
@@ -2777,8 +2857,10 @@ export default function MangaDetailScreen() {
       id,
       mangaDetails,
       readChapters,
+      readChapterCount,
       lastReadChapter,
       continueChapter,
+      hasSettledInitialChapters,
       readingProgress,
       remainingReadingTime,
       totalChapterCount,
@@ -2795,6 +2877,14 @@ export default function MangaDetailScreen() {
       handleRefreshChapters,
       visibleChapters,
     ]
+  );
+
+  // Keeps the light status bar icons readable below the cover too.
+  const statusBarScrim = (
+    <View
+      style={[styles.statusBarScrim, { height: insets.top }]}
+      pointerEvents="none"
+    />
   );
 
   if (migrationProgress) {
@@ -2826,6 +2916,7 @@ export default function MangaDetailScreen() {
           />
         </View>
         <MangaDetailHeaderSkeleton />
+        {statusBarScrim}
       </View>
     );
   }
@@ -2851,13 +2942,26 @@ export default function MangaDetailScreen() {
           ]}
         />
       ) : null}
-      {error ? (
+      {error || !mangaDetails ? (
         <View style={styles.errorContainer}>
-          <Text style={styles.errorText}>{error}</Text>
-        </View>
-      ) : !mangaDetails ? (
-        <View style={styles.errorContainer}>
-          <Text style={styles.errorText}>No manga details found.</Text>
+          <View style={[styles.fixedHeader, { paddingTop: insets.top + 10 }]}>
+            <BackButton
+              variant="enhanced"
+              size={30}
+              color="#FFFFFF"
+              style={styles.headerButton}
+              showHistoryOnLongPress={true}
+            />
+          </View>
+          <StateMessage
+            icon="cloud-offline-outline"
+            title="Could not load this manga"
+            message={error ?? 'No manga details found.'}
+            action={{
+              label: 'Try Again',
+              onPress: retryLoad,
+            }}
+          />
         </View>
       ) : (
         <>
@@ -2903,7 +3007,7 @@ export default function MangaDetailScreen() {
                 <Ionicons
                   name={bookmarkStatus ? 'bookmark' : 'bookmark-outline'}
                   size={30}
-                  color={colors.primary}
+                  color="#FFFFFF"
                   accessibilityElementsHidden={true}
                 />
               </TouchableOpacity>
@@ -2917,6 +3021,9 @@ export default function MangaDetailScreen() {
                 }}
                 getItemType={() => 'chapter'}
                 ListHeaderComponent={ListHeader}
+                // The download planner opens from the header. Without this, its
+                // first tap only closes the keyboard.
+                keyboardShouldPersistTaps="handled"
                 data={visibleChapters}
                 extraData={chapterListExtraData}
                 keyExtractor={chapterKeyExtractor}
@@ -2925,7 +3032,15 @@ export default function MangaDetailScreen() {
                     ? () => <ChapterItemPlaceholder colors={colors} />
                     : renderChapterItem
                 }
-                ListEmptyComponent={<ChapterListSkeleton count={15} />}
+                ListEmptyComponent={
+                  hasSettledInitialChapters && !isRefreshingChapters ? (
+                    <Text style={styles.emptyChaptersText}>
+                      No chapters to show
+                    </Text>
+                  ) : (
+                    <ChapterListSkeleton count={15} />
+                  )
+                }
                 ListFooterComponent={
                   <View
                     style={{
@@ -2950,7 +3065,9 @@ export default function MangaDetailScreen() {
                           backgroundColor: colors.primary,
                         }}
                       >
-                        <Text style={{ color: colors.card, fontWeight: '600' }}>
+                        <Text
+                          style={{ color: colors.onPrimary, fontWeight: '600' }}
+                        >
                           Load more chapters
                         </Text>
                       </TouchableOpacity>
@@ -2972,7 +3089,7 @@ export default function MangaDetailScreen() {
               style={[
                 styles.smartScrollButton,
                 {
-                  bottom: insets.bottom + 90,
+                  bottom: insets.bottom + 24,
                 },
                 scrollButtonStyle,
               ]}
@@ -3065,6 +3182,7 @@ export default function MangaDetailScreen() {
           </View>
         </>
       )}
+      {statusBarScrim}
     </View>
   );
 }

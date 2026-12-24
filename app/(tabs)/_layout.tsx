@@ -9,16 +9,13 @@ import {
 } from 'react-native';
 import { Tabs, usePathname, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import {
-  getDebugTabEnabled,
-  isOnboardingCompleted as checkOnboarding,
-} from '@/services/settingsService';
+import { useAtomInstance } from '@zedux/react';
+import { settingsAtom } from '@/atoms/settingsAtom';
 import { useTheme } from '@/hooks/useTheme';
 import { Colors, ColorScheme } from '@/constants/Colors';
 import OnboardingScreen from '../onboarding';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { imageCache } from '@/services/CacheImages';
-import { logger } from '@/utils/logger';
 import { isRootStackRoute } from '@/constants/navigation';
 
 export default function TabLayout() {
@@ -31,7 +28,12 @@ export default function TabLayout() {
   const insets = useSafeAreaInsets();
 
   const { width } = Dimensions.get('window');
-  const [enableDebugTab, setEnableDebugTab] = useState<boolean>(false);
+  // Read once per mount: finishing onboarding remounts the tabs. The root
+  // layout only renders this screen after the settings are loaded.
+  const settings = useAtomInstance(settingsAtom);
+  const [{ enableDebugTab, onboardingCompleted }] = useState(() =>
+    settings.getState()
+  );
   const TAB_BAR_WIDTH = width * 0.9;
   const visibleTabCount = enableDebugTab ? 5 : 4;
   const TAB_WIDTH = TAB_BAR_WIDTH / visibleTabCount;
@@ -44,37 +46,10 @@ export default function TabLayout() {
   const tabPathname = isRootStackRoute(pathname)
     ? lastTabPathRef.current
     : pathname;
-  const [isOnboardingCompleted, setIsOnboardingCompleted] = useState<
-    boolean | null
-  >(null);
-
-  const loadEnableDebugTabSetting = useCallback(async () => {
-    try {
-      const enabled = await getDebugTabEnabled();
-      setEnableDebugTab(enabled);
-    } catch (error) {
-      logger().error('Service', 'Error loading enable debug tab setting', {
-        error,
-      });
-    }
-  }, []);
-
-  const checkOnboardingStatus = useCallback(async () => {
-    try {
-      const completed = await checkOnboarding();
-      setIsOnboardingCompleted(completed);
-    } catch (error) {
-      logger().error('Service', 'Error checking onboarding status', { error });
-      setIsOnboardingCompleted(false);
-    }
-  }, []);
 
   useEffect(() => {
-    loadEnableDebugTabSetting();
-    checkOnboardingStatus();
-
     imageCache.initializeCache();
-  }, [loadEnableDebugTabSetting, checkOnboardingStatus]);
+  }, []);
 
   // Ensure status bar is always visible on non-chapter pages
   const isChapterPage = pathname.includes('/chapter/');
@@ -115,18 +90,14 @@ export default function TabLayout() {
     return allowedPaths.includes(tabPathname);
   };
 
-  if (isOnboardingCompleted === null) {
-    return null;
-  }
-
-  if (!isOnboardingCompleted) {
+  if (!onboardingCompleted) {
     return <OnboardingScreen />;
   }
 
   const tabBarBottomPosition = insets.bottom + 15;
 
   return (
-    <View style={[styles.container, { backgroundColor: colors.card }]}>
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
       <Tabs
         screenOptions={({ route }) => ({
           tabBarIcon: ({ focused, color, size }) => {
@@ -185,10 +156,12 @@ export default function TabLayout() {
             height: 50,
             width: TAB_WIDTH,
           },
+          // The bar has a fixed height that larger labels do not fit in.
+          tabBarAllowFontScaling: false,
           tabBarLabelStyle: {
             fontWeight: '600',
-            fontSize: 10,
-            marginTop: 5,
+            fontSize: 11,
+            marginTop: 4,
           },
           headerStyle: {
             backgroundColor: colors.card,

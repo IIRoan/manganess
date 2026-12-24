@@ -261,8 +261,12 @@ class BatchDownloadOrchestrator {
     // We don't know exactly which ones were in *this* batch vs others, but
     // usually we cancel all for this manga.
     // This is a simplification.
-    downloadQueueService.getQueuedItems().then((items) => {
+    void Promise.all([
+      downloadQueueService.getQueuedItems(),
+      downloadQueueService.getActiveDownloads(),
+    ]).then((items) => {
       items
+        .flat()
         .filter((i) => i.mangaId === mangaId)
         .forEach((i) => {
           downloadQueueService.removeFromQueue(i.mangaId, i.chapterNumber);
@@ -281,6 +285,10 @@ class BatchDownloadOrchestrator {
 
     this.updateState(session, {
       status: 'downloading',
+      totalChapters: failed.length,
+      processedChapters: 0,
+      completedChapters: 0,
+      progress: 0,
       failedChapters: [], // Clear failed
       message: 'Retrying...',
     });

@@ -124,6 +124,7 @@ class ErrorLogService {
   private writeChain: Promise<void> = Promise.resolve();
   private cache: PersistedErrorEntry[] | null = null;
   private handlersInstalled = false;
+  private queuedAppends = 0;
 
   getFileUri(): string {
     return LOG_FILE.uri;
@@ -363,6 +364,7 @@ class ErrorLogService {
   resetForTests(): void {
     this.cache = null;
     this.handlersInstalled = false;
+    this.queuedAppends = 0;
     this.writeChain = Promise.resolve();
   }
 
@@ -380,7 +382,9 @@ class ErrorLogService {
       | 'runtimeVersion'
     >
   ): Promise<void> {
+    this.queuedAppends += 1;
     return this.enqueue(async () => {
+      this.queuedAppends -= 1;
       const runtime = getRuntimeContext();
       const entry: PersistedErrorEntry = {
         id: createId(),
@@ -398,7 +402,10 @@ class ErrorLogService {
           ? entries.slice(entries.length - MAX_ENTRIES)
           : entries;
       this.cache = trimmed;
-      await this.writeFile(trimmed);
+      // Every write replaces the whole file: once per burst is enough.
+      if (this.queuedAppends === 0) {
+        await this.writeFile(trimmed);
+      }
     }).catch((error) => {
       // Recording is fire-and-forget. Swallow here so a disk failure cannot
       // become an unhandled rejection (that would recurse through the

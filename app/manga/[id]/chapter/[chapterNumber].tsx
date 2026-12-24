@@ -36,7 +36,7 @@ import { Ionicons } from '@expo/vector-icons';
 import Svg, { Circle } from 'react-native-svg';
 import BottomSheet, { BottomSheetScrollView } from '@gorhom/bottom-sheet';
 
-import { getMangaData } from '@/services/bookmarkService';
+import { getMangaData, syncMangaDataHeader } from '@/services/bookmarkService';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   markChapterAsRead,
@@ -49,7 +49,10 @@ import {
   resolveHasNextChapter,
   resolveHasPreviousChapter,
 } from '@/utils/chapterNavigation';
-import { chapterNumbersMatch } from '@/utils/chapterOrdering';
+import {
+  chapterNumbersMatch,
+  compareChapterNumbers,
+} from '@/utils/chapterOrdering';
 import { filterOutExtraChapters } from '@/utils/chapterListDedupe';
 import { mergeMangaDetailsRefresh } from '@/utils/mangaDetailsMerge';
 import {
@@ -107,6 +110,7 @@ import {
   type ChapterLoadErrorInfo,
 } from '@/utils/chapterLoadError';
 import { hydrateMangaFromLocal } from '@/utils/mangaOptimisticLoad';
+import { shouldSkipBackgroundNetworkRefresh } from '@/services/mangaDetailLoadService';
 
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 const RESUME_RING_SIZE = 18;
@@ -485,10 +489,15 @@ export default function ReadChapterScreen() {
   const router = useRouter();
   const { handleBackPress: navigateBack } = useNavigationHistory();
   const { isOffline } = useOffline();
+  const isOfflineRef = useRef(isOffline);
+  isOfflineRef.current = isOffline;
 
   const [isLoadingImages, setIsLoadingImages] = useState(true);
   useMarkInteractive(!isLoadingImages);
   const [loadError, setLoadError] = useState<ChapterLoadErrorInfo | null>(null);
+  const loadErrorRef = useRef(loadError);
+  loadErrorRef.current = loadError;
+  // Null until the real title is known, so a placeholder never blocks it.
   const [mangaTitle, setMangaTitle] = useState<string | null>(null);
   const [mangaDetails, setMangaDetails] = useState<MangaDetailsType | null>(
     null
@@ -516,6 +525,8 @@ export default function ReadChapterScreen() {
     useState<ProgressBarPosition>('none');
   const [readerDimPercent, setReaderDimPercent] = useState(0);
   const [keepHeaderVisible, setKeepHeaderVisible] = useState(false);
+  const keepHeaderVisibleRef = useRef(keepHeaderVisible);
+  keepHeaderVisibleRef.current = keepHeaderVisible;
   const [showReaderSettingsButton, setShowReaderSettingsButton] =
     useState(true);
   const [isReaderSettingsVisible, setIsReaderSettingsVisible] = useState(false);
@@ -660,11 +671,50 @@ export default function ReadChapterScreen() {
     effectiveLayout === 'ltr' || effectiveLayout === 'rtl';
   const isInvertedLayout = effectiveLayout === 'rtl';
 
-  const navigationChapters = useMemo(
-    () =>
-      filterOutExtraChapters(mangaDetails?.chapters ?? [], hideExtraChapters),
-    [mangaDetails?.chapters, hideExtraChapters]
-  );
+  const [offlineChapters, setOfflineChapters] = useState<string[]>([]);
+  useEffect(() => {
+    if (!id || !isOffline) return;
+    let cancelled = false;
+    chapterStorageService
+      .getDownloadedChapters(id)
+      .then((chapters) => {
+        if (!cancelled) setOfflineChapters(chapters);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [id, isOffline]);
+
+  const navigationChapters = useMemo(() => {
+    const chapters = mangaDetails?.chapters ?? [];
+    if (!isOffline) return filterOutExtraChapters(chapters, hideExtraChapters);
+
+    // Offline only downloaded chapters can open. The current one marks the place.
+    const byNumber = new Map(chapters.map((item) => [item.number, item]));
+    const toChapter = (number: string) =>
+      byNumber.get(number) ?? {
+        number,
+        title: `Chapter ${number}`,
+        date: '',
+        url: '',
+      };
+    return [
+      ...filterOutExtraChapters(
+        offlineChapters.map(toChapter),
+        hideExtraChapters
+      ).filter(
+        (item) => !chapterNumbersMatch(item.number, normalizedChapterParam)
+      ),
+      toChapter(normalizedChapterParam),
+    ].sort((a, b) => compareChapterNumbers(b.number, a.number));
+  }, [
+    mangaDetails?.chapters,
+    hideExtraChapters,
+    isOffline,
+    offlineChapters,
+    normalizedChapterParam,
+  ]);
 
   const supportsWorklets =
     typeof (Animated as any).useWorkletCallback === 'function';
@@ -726,14 +776,17 @@ export default function ReadChapterScreen() {
     }, [colorScheme])
   );
 
-  // Update status bar based on controls visibility
-  useEffect(() => {
-    if (keepHeaderVisible || (showGuide && guideStep === 1)) {
-      StatusBar.setHidden(false);
-    } else {
-      StatusBar.setHidden(!isControlsVisible);
-    }
-  }, [isControlsVisible, showGuide, guideStep, keepHeaderVisible]);
+  // Follows the controls, but only while this screen is on top: the controls
+  // also hide by themselves after another screen has opened over the reader.
+  useFocusEffect(
+    useCallback(() => {
+      if (keepHeaderVisible || (showGuide && guideStep === 1)) {
+        StatusBar.setHidden(false);
+      } else {
+        StatusBar.setHidden(!isControlsVisible);
+      }
+    }, [isControlsVisible, showGuide, guideStep, keepHeaderVisible])
+  );
 
   const readerCanvasColor = useMemo(() => {
     switch (readerBackground) {
@@ -767,7 +820,7 @@ export default function ReadChapterScreen() {
     []
   );
 
-  // Load reader settings for the active content type (manga vs manhwa).
+  // Load reader settings for the active content type (manga vs manhwa), also when it resolves after open.
   useFocusEffect(
     useCallback(() => {
       let cancelled = false;
@@ -793,27 +846,6 @@ export default function ReadChapterScreen() {
       };
     }, [activeReaderProfile, applyReaderProfile])
   );
-
-  // When content type resolves after open, swap to that profile's saved prefs.
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const profile = await getReaderProfile(activeReaderProfile);
-        if (!cancelled) {
-          applyReaderProfile(profile);
-        }
-      } catch (error) {
-        logger().error('Service', 'Error switching reader profile', {
-          error,
-          profile: activeReaderProfile,
-        });
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [activeReaderProfile, applyReaderProfile]);
 
   const handleReadingModeChange = useCallback(
     async (mode: ReadingMode) => {
@@ -956,8 +988,9 @@ export default function ReadChapterScreen() {
   }, []);
 
   const startControlsTimer = useCallback(() => {
-    // Don't auto-hide controls during guide or sticky-header mode
-    if (keepHeaderVisible || (showGuide && guideStep === 1)) return;
+    // Don't auto-hide controls during guide or sticky-header mode.
+    // Read the ref: the chapter-list PanResponder keeps the first render's callback.
+    if (keepHeaderVisibleRef.current || (showGuide && guideStep === 1)) return;
 
     if (controlsTimeout.current) {
       clearTimeout(controlsTimeout.current);
@@ -969,7 +1002,7 @@ export default function ReadChapterScreen() {
         useNativeDriver: true,
       }).start(() => setIsControlsVisible(false));
     }, 3000);
-  }, [controlsOpacity, showGuide, guideStep, keepHeaderVisible]);
+  }, [controlsOpacity, showGuide, guideStep]);
 
   const hideNavControls = useCallback(() => {
     if (keepHeaderVisible) return;
@@ -1101,11 +1134,17 @@ export default function ReadChapterScreen() {
         }
       }
 
-      const titleToUse = resolvedTitle || 'Chapter';
+      await markChapterAsRead(
+        mangaId,
+        chapterToMark,
+        resolvedTitle || 'Chapter'
+      );
+      // A first read creates a bare record; without a cover "Recently read" skips it.
+      if (mangaDetailsRef.current) {
+        await syncMangaDataHeader(mangaId, mangaDetailsRef.current);
+      }
 
-      await markChapterAsRead(mangaId, chapterToMark, titleToUse);
-
-      setMangaTitle((current) => current ?? titleToUse);
+      setMangaTitle((current) => current ?? resolvedTitle ?? null);
     } catch (error) {
       logger().error('Service', 'Error marking chapter as read', { error });
     }
@@ -1315,16 +1354,21 @@ export default function ReadChapterScreen() {
     itemVisiblePercentThreshold: 10,
   }).current;
 
-  const reportManhwaScrollProgress = useCallback((next: number) => {
-    if (
-      Math.abs(next - lastReportedScrollProgressRef.current) >= 0.01 ||
-      next === 0 ||
-      next === 1
-    ) {
-      lastReportedScrollProgressRef.current = next;
-      setScrollProgress(next);
-    }
-  }, []);
+  const reportManhwaScrollProgress = useCallback(
+    (next: number) => {
+      // Nothing shows the value: skip the full-screen re-render per 1% scrolled.
+      if (progressBarPosition === 'none') return;
+      if (
+        Math.abs(next - lastReportedScrollProgressRef.current) >= 0.01 ||
+        next === 0 ||
+        next === 1
+      ) {
+        lastReportedScrollProgressRef.current = next;
+        setScrollProgress(next);
+      }
+    },
+    [progressBarPosition]
+  );
 
   const recomputeManhwaScrollProgress = useCallback(() => {
     const { offsetY, viewportHeight } = manhwaScrollMetricsRef.current;
@@ -1344,6 +1388,9 @@ export default function ReadChapterScreen() {
       })
     );
   }, [reportManhwaScrollProgress]);
+
+  // Catch up when the progress bar is turned on mid-chapter.
+  useEffect(recomputeManhwaScrollProgress, [recomputeManhwaScrollProgress]);
 
   const handleManhwaPageHeightChange = useCallback(
     (pageIndex: number, height: number) => {
@@ -1669,8 +1716,6 @@ export default function ReadChapterScreen() {
           // Title resolution is AsyncStorage-heavy — don't gate the reader on it.
           if (details?.title) {
             setMangaTitle(details.title);
-          } else {
-            setMangaTitle(`Chapter ${chapterNumber}`);
           }
           setLoadError(null);
 
@@ -1694,7 +1739,7 @@ export default function ReadChapterScreen() {
               // Keep the interim title already shown.
             }
           })();
-        } else if (!isOffline) {
+        } else if (!isOfflineRef.current) {
           const cachedDetails =
             await offlineCacheService.getCachedMangaDetails(mangaId);
           if (!isActive()) return;
@@ -1738,16 +1783,10 @@ export default function ReadChapterScreen() {
           const mangaData = await getMangaData(mangaId);
           if (!isActive()) return;
 
-          let resolvedTitle =
+          const resolvedTitle =
             mangaData?.title ?? cachedDetails?.title ?? details?.title;
-          if (!resolvedTitle) {
-            resolvedTitle = `Chapter ${chapterNumber}`;
-          }
-
-          if (isActive()) {
-            setMangaTitle(resolvedTitle);
-            setLoadError(null);
-          }
+          if (resolvedTitle) setMangaTitle(resolvedTitle);
+          setLoadError(null);
         } else {
           if (isActive()) {
             setDownloadedImages(null);
@@ -1792,11 +1831,19 @@ export default function ReadChapterScreen() {
   }, [
     id,
     chapterNumber,
-    isOffline,
     detectContentType,
     prefetchImagesFrom,
     loadRetryToken,
   ]);
+
+  // A connection change must not reload an open chapter, only retry a failed one.
+  useEffect(() => {
+    if (!isOffline && loadErrorRef.current) {
+      setLoadRetryToken((token) => token + 1);
+    }
+  }, [isOffline]);
+
+  const detailsRefreshRef = useRef({ id: '', at: 0 });
 
   const fetchDetails = useCallback(async () => {
     if (!id) {
@@ -1804,6 +1851,12 @@ export default function ReadChapterScreen() {
     }
 
     const mangaId = id as string;
+    if (
+      detailsRefreshRef.current.id === mangaId &&
+      shouldSkipBackgroundNetworkRefresh(detailsRefreshRef.current.at)
+    ) {
+      return;
+    }
     const requestedChapter =
       typeof chapterNumber === 'string' ? chapterNumber : undefined;
 
@@ -1923,6 +1976,7 @@ export default function ReadChapterScreen() {
         maxChapterPages: 1,
       });
 
+      detailsRefreshRef.current = { id: mangaId, at: Date.now() };
       setMangaDetails((previous) =>
         mergeMangaDetailsRefresh(previous, freshDetails, mangaId)
       );
@@ -2012,6 +2066,13 @@ export default function ReadChapterScreen() {
     }
     resumePendingRef.current = false;
     revealResume();
+    // A single page never scrolls, so showing it is reading it.
+    if (
+      effectiveLayout !== 'vertical' &&
+      downloadedImagesRef.current?.length === 1
+    ) {
+      markReadAtEnd();
+    }
 
     const scrollToPage = () => {
       if (effectiveLayout === 'vertical') {
@@ -2046,6 +2107,7 @@ export default function ReadChapterScreen() {
     effectiveLayout,
     normalizedChapterParam,
     readerImageFit,
+    markReadAtEnd,
     pinManhwaToResumePage,
     clearResumeTimers,
     revealResume,
@@ -2572,6 +2634,8 @@ export default function ReadChapterScreen() {
                 <View style={styles.leftControls}>
                   <TouchableOpacity
                     onPress={handleBackPress}
+                    accessibilityRole="button"
+                    accessibilityLabel="Go back"
                     style={[
                       styles.backButton,
                       {
@@ -2602,6 +2666,8 @@ export default function ReadChapterScreen() {
                         openChapterList();
                       }
                     }}
+                    accessibilityRole="button"
+                    accessibilityHint="Opens the chapter list"
                     style={styles.titleContainer}
                   >
                     <View style={styles.chapterRow}>
@@ -2625,7 +2691,7 @@ export default function ReadChapterScreen() {
                       />
                     </View>
                     <Text style={styles.titleText} numberOfLines={1}>
-                      {mangaTitle || 'Loading...'}
+                      {mangaTitle || `Chapter ${chapterNumber}`}
                     </Text>
                   </TouchableOpacity>
                 </View>
@@ -2657,6 +2723,8 @@ export default function ReadChapterScreen() {
 
                   <TouchableOpacity
                     onPress={handlePreviousChapter}
+                    accessibilityRole="button"
+                    accessibilityLabel="Previous chapter"
                     disabled={
                       !hasPreviousChapter || (showGuide && guideStep === 1)
                     }
@@ -2688,6 +2756,8 @@ export default function ReadChapterScreen() {
 
                   <TouchableOpacity
                     onPress={handleNextChapter}
+                    accessibilityRole="button"
+                    accessibilityLabel="Next chapter"
                     disabled={!hasNextChapter || (showGuide && guideStep === 1)}
                     style={[
                       styles.navigationButton,
@@ -2804,7 +2874,8 @@ export default function ReadChapterScreen() {
           <ChapterGuideOverlay
             visible={showGuide}
             onDismiss={handleDismissGuide}
-            colors={Colors[colorScheme]}
+            // Its text is on a dark overlay in both themes.
+            colors={Colors.dark}
             onStepChange={handleGuideStepChange}
             hideControls={hideNavControls}
             showControls={showNavControls}
@@ -2891,6 +2962,7 @@ export default function ReadChapterScreen() {
             !supportsWorklets &&
             isBottomSheetOpen && (
               <Modal
+                statusBarTranslucent
                 visible={isBottomSheetOpen}
                 transparent
                 animationType="slide"

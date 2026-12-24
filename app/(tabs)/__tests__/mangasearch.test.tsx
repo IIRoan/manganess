@@ -11,7 +11,6 @@ import {
 import { getDefaultLayout } from '@/services/settingsService';
 import { searchManga } from '@/services/mangaFireService';
 import { getLastReadChapters } from '@/services/readChapterService';
-import { offlineCacheService } from '@/services/offlineCacheService';
 
 // Mock router
 const mockRouterNavigate = jest.fn();
@@ -20,6 +19,7 @@ let mockSearchParams: Record<string, string> = {};
 
 jest.mock('expo-router', () => ({
   useRouter: () => ({ navigate: mockRouterNavigate }),
+  useNavigation: () => ({ setParams: jest.fn() }),
   useLocalSearchParams: () => mockSearchParams,
   Stack: { Screen: () => null },
   useFocusEffect: jest.fn((cb) => {
@@ -56,12 +56,6 @@ jest.mock('@/services/mangaFireService', () => ({
 
 jest.mock('@/services/readChapterService', () => ({
   getLastReadChapters: jest.fn(),
-}));
-
-jest.mock('@/services/offlineCacheService', () => ({
-  offlineCacheService: {
-    cacheSearchResults: jest.fn(),
-  },
 }));
 
 jest.mock('@/services/bookmarkService', () => ({
@@ -176,9 +170,6 @@ describe('MangaSearchScreen', () => {
     (addSearchHistoryItem as jest.Mock).mockResolvedValue(undefined);
     (removeSearchHistoryItem as jest.Mock).mockResolvedValue(undefined);
     (clearSearchHistory as jest.Mock).mockResolvedValue(undefined);
-    (offlineCacheService.cacheSearchResults as jest.Mock).mockResolvedValue(
-      undefined
-    );
   });
 
   afterEach(() => {
@@ -559,11 +550,5 @@ describe('MangaSearchScreen', () => {
     // This requires full VRF flow simulation
     // Verifying the hook is available
     expect(getLastReadChapters).toBeDefined();
-  });
-
-  it('caches search results for offline use', async () => {
-    // This requires full VRF flow simulation
-    // Verifying the service is available
-    expect(offlineCacheService.cacheSearchResults).toBeDefined();
   });
 });

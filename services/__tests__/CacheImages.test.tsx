@@ -15,6 +15,9 @@ jest.mock('expo-file-system', () => {
     async create() {
       this.exists = true;
     }
+    list() {
+      return [];
+    }
     delete() {
       this.exists = false;
       // Remove all files in this directory

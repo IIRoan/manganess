@@ -33,6 +33,7 @@ const MAX_RETRY_ATTEMPTS = 3;
 const RETRY_DELAY_BASE = 1000; // Base delay in milliseconds
 const RETRY_DELAY_MULTIPLIER = 2; // Exponential backoff multiplier
 const CONCURRENT_IMAGE_DOWNLOADS = 3; // Max concurrent image downloads per chapter
+const MAX_SKIPPED_PAGES_RATE = 0.2; // Pages the server refuses for good
 const PAUSED_DOWNLOAD_STORAGE_KEY = 'download_manager_paused_contexts';
 
 interface RetryConfig {
@@ -77,22 +78,28 @@ type PauseReason = 'user' | 'app_state' | 'error';
 
 interface PausedDownloadInfo {
   reason: PauseReason;
-  status: 'paused' | 'resuming';
   timestamp: number;
 }
 
 interface StoredPausedDownload {
   downloadId: string;
   reason: PauseReason;
-  status: 'paused' | 'resuming' | 'active';
   timestamp: number;
   context: DownloadContext;
 }
+
+/** The source answered, but not with a page. Overload (408/429/503) will pass. */
+const isPageRefused = (error: Error): boolean =>
+  /status:? (?!408|429|503)[45]\d\d|not an image|file is empty|has no url/i.test(
+    error.message
+  );
 
 class DownloadManagerService implements DownloadManager {
   private static instance: DownloadManagerService;
   private log = logger();
   private activeDownloads: Map<string, DownloadProgress> = new Map();
+  /** Every run, including a paused or cancelled one that is still unwinding. */
+  private inFlight: Map<string, Promise<DownloadResult>> = new Map();
   private downloadAbortControllers: Map<string, AbortController> = new Map();
   private progressListeners: Map<string, Set<ProgressUpdateListener>> =
     new Map();
@@ -128,7 +135,7 @@ class DownloadManagerService implements DownloadManager {
       });
     }
 
-    if (nextAppState === 'background' || nextAppState === 'inactive') {
+    if (nextAppState === 'background') {
       void this.pauseAllActiveDownloads('app_state');
     } else if (nextAppState === 'active') {
       void this.resumePausedDownloads('app_state');
@@ -137,7 +144,9 @@ class DownloadManagerService implements DownloadManager {
   };
 
   private async pauseAllActiveDownloads(reason: PauseReason): Promise<void> {
-    const downloadIds = Array.from(this.activeDownloads.keys());
+    const downloadIds = Array.from(this.activeDownloads.keys()).filter(
+      (downloadId) => !this.pausedDownloads.has(downloadId)
+    );
 
     await Promise.all(
       downloadIds.map(async (downloadId) => {
@@ -158,25 +167,25 @@ class DownloadManagerService implements DownloadManager {
   }
 
   private async resumePausedDownloads(origin: PauseReason): Promise<void> {
-    const candidates: string[] = [];
+    for (const [downloadId, info] of Array.from(this.pausedDownloads)) {
+      if (info.reason !== origin) continue;
 
-    for (const [downloadId, info] of this.pausedDownloads.entries()) {
-      if (info.status !== 'paused') continue;
-
-      if (origin === 'app_state' && info.reason !== 'app_state') {
-        continue;
-      }
-
-      if (origin === 'error' && info.reason !== 'error') {
-        continue;
-      }
-
-      candidates.push(downloadId);
-    }
-
-    for (const downloadId of candidates) {
       try {
-        await this.resumeDownload(downloadId);
+        const context = this.downloadContexts.get(downloadId);
+        await this.inFlight.get(downloadId);
+        // The queue runs its own chapters again, one at a time.
+        if (
+          context &&
+          (await downloadQueueService.isInQueue(
+            context.mangaId,
+            context.chapterNumber
+          ))
+        ) {
+          continue;
+        }
+        if (this.pausedDownloads.get(downloadId) === info) {
+          await this.resumeDownload(downloadId);
+        }
       } catch (error) {
         this.log.error('Service', 'Failed to resume paused download', {
           downloadId,
@@ -257,10 +266,9 @@ class DownloadManagerService implements DownloadManager {
         context.chapterUrl = refererUrl;
       }
 
-      const abortController = await this.initializeActiveDownload(
+      const abortController = this.initializeActiveDownload(
         downloadId,
-        context,
-        'initial'
+        context
       );
 
       // Perform download using intercepted data
@@ -332,95 +340,90 @@ class DownloadManagerService implements DownloadManager {
   ): Promise<DownloadResult> {
     const downloadId = this.generateDownloadId(mangaId, chapterNumber);
 
-    try {
-      const isAlreadyDownloaded =
-        await chapterStorageService.isChapterDownloaded(mangaId, chapterNumber);
+    let running = this.inFlight.get(downloadId);
+    while (running) {
+      // The button and the queue may start the same chapter: share the run.
+      if (this.downloadAbortControllers.has(downloadId)) return running;
+      // Paused or cancelled: let it stop writing before starting over.
+      await running;
+      running = this.inFlight.get(downloadId);
+    }
 
-      if (isAlreadyDownloaded) {
+    const run = this.runDownload(downloadId, {
+      mangaId,
+      chapterNumber,
+      chapterUrl,
+      ...(mangaTitle !== undefined ? { mangaTitle } : {}),
+    }).finally(() => this.inFlight.delete(downloadId));
+    this.inFlight.set(downloadId, run);
+    return run;
+  }
+
+  private async runDownload(
+    downloadId: string,
+    context: DownloadContext
+  ): Promise<DownloadResult> {
+    const { mangaId, chapterNumber } = context;
+    // Registered before the first await, so a pause right after the tap counts.
+    const { signal } = this.initializeActiveDownload(downloadId, context);
+    let result: DownloadResult;
+
+    try {
+      if (
+        await chapterStorageService.isChapterDownloaded(mangaId, chapterNumber)
+      ) {
         this.log.info(
           'Service',
           `Chapter ${chapterNumber} already downloaded`,
           { mangaId, chapterNumber }
         );
-
         const existingImages = await chapterStorageService.getChapterImages(
           mangaId,
           chapterNumber
         );
-
-        return {
+        result = {
           success: true,
           downloadId,
           chapterImages: existingImages || [],
         };
+      } else {
+        result = await this.performModernChapterDownload(
+          mangaId,
+          chapterNumber,
+          downloadId,
+          signal,
+          {
+            attempt: 1,
+            maxAttempts: MAX_RETRY_ATTEMPTS,
+            baseDelay: RETRY_DELAY_BASE,
+            multiplier: RETRY_DELAY_MULTIPLIER,
+          }
+        );
       }
-
-      const context: DownloadContext = {
-        mangaId,
-        chapterNumber,
-        chapterUrl,
-      };
-
-      if (mangaTitle !== undefined) {
-        context.mangaTitle = mangaTitle;
-      }
-
-      const abortController = await this.initializeActiveDownload(
-        downloadId,
-        context,
-        'initial'
-      );
-
-      const result = await this.performModernChapterDownload(
-        mangaId,
-        chapterNumber,
-        downloadId,
-        abortController.signal,
-        {
-          attempt: 1,
-          maxAttempts: MAX_RETRY_ATTEMPTS,
-          baseDelay: RETRY_DELAY_BASE,
-          multiplier: RETRY_DELAY_MULTIPLIER,
-        }
-      );
-
-      return this.handleDownloadResult(downloadId, context, result);
     } catch (error) {
-      this.activeDownloads.delete(downloadId);
-      this.downloadAbortControllers.delete(downloadId);
-      this.downloadContexts.delete(downloadId);
-      this.pausedDownloads.delete(downloadId);
-
-      const downloadError: DownloadError = {
-        type: DownloadErrorType.UNKNOWN,
-        message: error instanceof Error ? error.message : 'Unknown error',
-        retryable: true,
-        chapter: chapterNumber,
-        mangaId,
-      };
-
-      await downloadQueueService.failDownload(
-        downloadId,
-        downloadError.message
-      );
-
       this.log.error('Service', 'Download failed with exception', {
         downloadId,
         error,
       });
-
-      return {
+      result = {
         success: false,
-        error: downloadError,
+        error: {
+          type: DownloadErrorType.UNKNOWN,
+          message: error instanceof Error ? error.message : 'Unknown error',
+          retryable: false,
+          chapter: chapterNumber,
+          mangaId,
+        },
       };
     }
+
+    return this.handleDownloadResult(downloadId, context, result);
   }
 
-  private async initializeActiveDownload(
+  private initializeActiveDownload(
     downloadId: string,
-    context: DownloadContext,
-    lifecycle: 'initial' | 'resume'
-  ): Promise<AbortController> {
+    context: DownloadContext
+  ): AbortController {
     this.ensureAppStateSubscription();
 
     // Persist context for potential resume
@@ -429,7 +432,7 @@ class DownloadManagerService implements DownloadManager {
     const abortController = new AbortController();
     this.downloadAbortControllers.set(downloadId, abortController);
 
-    const progress: DownloadProgress = {
+    this.activeDownloads.set(downloadId, {
       downloadId,
       mangaId: context.mangaId,
       mangaTitle: context.mangaTitle || `Manga ${context.mangaId}`,
@@ -442,33 +445,13 @@ class DownloadManagerService implements DownloadManager {
       lastUpdateTime: Date.now(),
       totalBytes: 0,
       downloadedBytes: 0,
-    };
+    });
+    this.pausedDownloads.delete(downloadId);
 
-    this.activeDownloads.set(downloadId, progress);
-
-    if (lifecycle === 'resume') {
-      const pausedInfo = this.pausedDownloads.get(downloadId);
-      if (pausedInfo) {
-        this.pausedDownloads.set(downloadId, {
-          ...pausedInfo,
-          status: 'resuming',
-          timestamp: Date.now(),
-        });
-      }
-    } else {
-      // New download attempt
-      this.pausedDownloads.delete(downloadId);
-    }
-
-    try {
-      await downloadQueueService.updateDownloadProgress(downloadId, 0, 0, 0);
-    } catch (error) {
-      this.log.error('Service', 'Failed to update initial download progress', {
-        downloadId,
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
-
+    this.notifyProgressListeners(downloadId, {
+      status: DownloadStatus.DOWNLOADING,
+      progress: 0,
+    });
     void this.persistPausedDownloads();
 
     return abortController;
@@ -480,20 +463,24 @@ class DownloadManagerService implements DownloadManager {
     result: DownloadResult
   ): Promise<DownloadResult> {
     const pausedInfo = this.pausedDownloads.get(downloadId);
-    const isExplicitPause = pausedInfo?.status === 'paused';
+    const progress = this.activeDownloads.get(downloadId)?.progress ?? 0;
 
     // Cleanup common resources
     this.activeDownloads.delete(downloadId);
     this.downloadAbortControllers.delete(downloadId);
 
-    if (isExplicitPause) {
+    if (pausedInfo && !result.success) {
       if (isDebugEnabled()) {
         this.log.info('Service', 'Download paused explicitly', {
           downloadId,
-          reason: pausedInfo?.reason,
+          reason: pausedInfo.reason,
         });
       }
 
+      this.notifyProgressListeners(downloadId, {
+        status: DownloadStatus.PAUSED,
+        progress,
+      });
       void this.persistPausedDownloads();
 
       return {
@@ -501,7 +488,8 @@ class DownloadManagerService implements DownloadManager {
         error: {
           type: DownloadErrorType.CANCELLED,
           message: 'Download paused',
-          retryable: true,
+          // Paused by the app, not the reader: whoever started it may continue.
+          retryable: pausedInfo.reason !== 'user',
           chapter: context.chapterNumber,
           mangaId: context.mangaId,
         },
@@ -535,8 +523,11 @@ class DownloadManagerService implements DownloadManager {
     if (this.shouldPauseOnError(result.error)) {
       this.pausedDownloads.set(downloadId, {
         reason: 'error',
-        status: 'paused',
         timestamp: Date.now(),
+      });
+      this.notifyProgressListeners(downloadId, {
+        status: DownloadStatus.PAUSED,
+        progress,
       });
 
       try {
@@ -577,6 +568,13 @@ class DownloadManagerService implements DownloadManager {
 
     this.downloadContexts.delete(downloadId);
     this.pausedDownloads.delete(downloadId);
+    this.notifyProgressListeners(downloadId, {
+      status:
+        result.error?.type === DownloadErrorType.CANCELLED
+          ? DownloadStatus.CANCELLED
+          : DownloadStatus.FAILED,
+      progress: 0,
+    });
 
     try {
       await downloadQueueService.failDownload(
@@ -637,7 +635,6 @@ class DownloadManagerService implements DownloadManager {
         stored.push({
           downloadId,
           reason: info.reason,
-          status: info.status,
           timestamp: info.timestamp,
           context,
         });
@@ -657,7 +654,6 @@ class DownloadManagerService implements DownloadManager {
         stored.push({
           downloadId,
           reason: 'error',
-          status: 'active',
           timestamp: now,
           context,
         });
@@ -700,7 +696,7 @@ class DownloadManagerService implements DownloadManager {
           continue;
         }
 
-        const { downloadId, reason, status, timestamp, context } =
+        const { downloadId, reason, timestamp, context } =
           entry as Partial<StoredPausedDownload>;
 
         if (
@@ -713,16 +709,9 @@ class DownloadManagerService implements DownloadManager {
           continue;
         }
 
-        const resolvedStatus: StoredPausedDownload['status'] =
-          status === 'paused' || status === 'resuming' || status === 'active'
-            ? status
-            : 'paused';
-
         if (
           typeof context.mangaId !== 'string' ||
-          typeof context.chapterNumber !== 'string' ||
-          typeof context.chapterId !== 'string' ||
-          typeof context.vrfToken !== 'string'
+          typeof context.chapterNumber !== 'string'
         ) {
           continue;
         }
@@ -730,16 +719,10 @@ class DownloadManagerService implements DownloadManager {
         const restoredContext: DownloadContext = {
           mangaId: context.mangaId,
           chapterNumber: context.chapterNumber,
-          chapterId: context.chapterId,
-          vrfToken: context.vrfToken,
         };
 
         if (typeof context.mangaTitle === 'string') {
           restoredContext.mangaTitle = context.mangaTitle;
-        }
-
-        if (typeof context.refererUrl === 'string') {
-          restoredContext.refererUrl = context.refererUrl;
         }
 
         if (typeof context.chapterUrl === 'string') {
@@ -749,7 +732,6 @@ class DownloadManagerService implements DownloadManager {
         sanitized.push({
           downloadId,
           reason,
-          status: resolvedStatus,
           timestamp,
           context: restoredContext,
         });
@@ -771,46 +753,23 @@ class DownloadManagerService implements DownloadManager {
 
     this.pausedRestoreAttempted = true;
 
-    const stored = await this.loadPausedDownloadsFromStorage();
-    if (stored.length === 0) {
-      return;
-    }
-
+    // Also starts the chapters the queue still had to do.
     await downloadQueueService.initialize();
 
-    for (const item of stored) {
-      this.downloadContexts.set(item.downloadId, item.context);
-
-      const normalizedStatus: PausedDownloadInfo['status'] =
-        item.status === 'resuming' ? 'resuming' : 'paused';
-
-      this.pausedDownloads.set(item.downloadId, {
-        reason: item.reason === 'user' ? 'user' : item.reason,
-        status: normalizedStatus,
-        timestamp: item.timestamp,
-      });
+    for (const {
+      downloadId,
+      reason,
+      timestamp,
+      context,
+    } of await this.loadPausedDownloadsFromStorage()) {
+      // Started again before this ran.
+      if (this.activeDownloads.has(downloadId)) continue;
+      this.downloadContexts.set(downloadId, context);
+      this.pausedDownloads.set(downloadId, { reason, timestamp });
     }
 
-    void this.persistPausedDownloads();
-
-    for (const item of stored) {
-      if (item.reason === 'user') {
-        continue;
-      }
-
-      try {
-        await this.resumeDownload(item.downloadId);
-      } catch (error) {
-        this.log.error(
-          'Service',
-          'Failed to resume paused download on startup',
-          {
-            downloadId: item.downloadId,
-            error,
-          }
-        );
-      }
-    }
+    await this.resumePausedDownloads('app_state');
+    await this.resumePausedDownloads('error');
   }
 
   /**
@@ -917,12 +876,13 @@ class DownloadManagerService implements DownloadManager {
         throw new Error('Download cancelled');
       }
 
-      const downloadedImages = await this.downloadImagesWithValidation(
+      const downloadedImages = await this.downloadImages(
         images,
         downloadId,
         signal,
         mangaId,
-        chapterNumber
+        chapterNumber,
+        retryConfig.attempt >= retryConfig.maxAttempts
       );
 
       if (signal.aborted) {
@@ -942,7 +902,10 @@ class DownloadManagerService implements DownloadManager {
         mangaId,
         chapterNumber
       );
-      const persistedCount = persistedImages?.length ?? 0;
+      const persistedCount =
+        persistedImages?.filter(
+          (img) => img.downloadStatus === ImageDownloadStatus.COMPLETED
+        ).length ?? 0;
       const requiredCount = Math.ceil(images.length * 0.8);
       if (persistedCount < requiredCount) {
         throw new Error(
@@ -1217,12 +1180,13 @@ class DownloadManagerService implements DownloadManager {
         });
       }
 
-      const downloadedImages = await this.downloadImagesWithValidation(
+      const downloadedImages = await this.downloadImages(
         images,
         downloadId,
         signal,
         mangaId,
-        chapterNumber
+        chapterNumber,
+        retryConfig.attempt >= retryConfig.maxAttempts
       );
 
       if (signal.aborted) {
@@ -1501,40 +1465,30 @@ class DownloadManagerService implements DownloadManager {
   }
 
   /**
-   * Download images with validation and enhanced error handling
-   */
-  private async downloadImagesWithValidation(
-    images: ChapterImage[],
-    downloadId: string,
-    signal: AbortSignal,
-    mangaId: string,
-    chapterNumber: string
-  ): Promise<ChapterImage[]> {
-    return this.downloadImages(
-      images,
-      downloadId,
-      signal,
-      mangaId,
-      chapterNumber
-    );
-  }
-
-  /**
-   * Download images with concurrent processing and progress tracking
+   * Download images with concurrent processing and progress tracking.
+   * Throws while a retry may still fetch a missing page; pages already on disk
+   * are reused by the next attempt.
    */
   private async downloadImages(
     images: ChapterImage[],
     downloadId: string,
     signal: AbortSignal,
     mangaId: string,
-    chapterNumber: string
+    chapterNumber: string,
+    isLastAttempt: boolean
   ): Promise<ChapterImage[]> {
     const downloadedImages: ChapterImage[] = [];
+    const failures: Error[] = [];
     const progress = this.activeDownloads.get(downloadId);
 
     if (!progress) {
       throw new Error('Download progress not found');
     }
+    // A retry starts counting again.
+    progress.downloadedImages = 0;
+    progress.failedImages = 0;
+    progress.downloadedBytes = 0;
+    progress.totalBytes = 0;
 
     const totalBatches = Math.ceil(images.length / CONCURRENT_IMAGE_DOWNLOADS);
     const mangaLabel = progress.mangaTitle || mangaId;
@@ -1580,18 +1534,14 @@ class DownloadManagerService implements DownloadManager {
           if (!originalImage || !result) continue;
 
           if (result.status === 'fulfilled') {
-            if (result.value) {
-              downloadedImages.push(result.value);
-              progress.downloadedImages++;
-            } else {
-              progress.failedImages++;
-              downloadedImages.push({
-                pageNumber: originalImage.pageNumber,
-                originalUrl: originalImage.originalUrl,
-                downloadStatus: ImageDownloadStatus.FAILED,
-              });
-            }
+            downloadedImages.push(result.value);
+            progress.downloadedImages++;
           } else {
+            failures.push(
+              result.reason instanceof Error
+                ? result.reason
+                : new Error(String(result.reason))
+            );
             progress.failedImages++;
             downloadedImages.push({
               pageNumber: originalImage.pageNumber,
@@ -1599,6 +1549,10 @@ class DownloadManagerService implements DownloadManager {
               downloadStatus: ImageDownloadStatus.FAILED,
             });
           }
+        }
+
+        if (signal.aborted) {
+          throw new Error('Download cancelled');
         }
 
         progress.progress = Math.round(
@@ -1639,6 +1593,18 @@ class DownloadManagerService implements DownloadManager {
             }
           );
         }
+
+        // This attempt cannot succeed any more: without a connection the
+        // remaining pages would only fail one by one.
+        if (
+          failures.length > images.length * MAX_SKIPPED_PAGES_RATE ||
+          batchResults.every(
+            (result) =>
+              result.status === 'rejected' && !isPageRefused(result.reason)
+          )
+        ) {
+          break;
+        }
       } catch (error) {
         this.log.error('Service', 'Batch download error', {
           downloadId,
@@ -1650,71 +1616,27 @@ class DownloadManagerService implements DownloadManager {
       }
     }
 
-    // Retry any failed pages once before accepting the chapter.
-    const failedIndexes: number[] = [];
-    for (let idx = 0; idx < downloadedImages.length; idx++) {
-      if (
-        downloadedImages[idx]?.downloadStatus === ImageDownloadStatus.FAILED
-      ) {
-        failedIndexes.push(idx);
-      }
-    }
+    if (failures.length > 0) {
+      const storageError = failures.find((error) =>
+        /space|disk|ENOSPC/i.test(error.message)
+      );
+      if (storageError) throw storageError;
 
-    if (failedIndexes.length > 0 && !signal.aborted) {
-      for (const idx of failedIndexes) {
-        if (signal.aborted) {
-          break;
-        }
-
-        const original = images.find(
-          (img) => img.pageNumber === downloadedImages[idx]?.pageNumber
+      // Only pages the source refuses for good may be left out.
+      const onlyRefused = failures.every(isPageRefused);
+      if (!onlyRefused) {
+        throw new Error(
+          `Network error: ${failures.length} of ${images.length} pages could not be downloaded`
         );
-        if (!original) {
-          continue;
-        }
-
-        try {
-          const retried = await this.downloadSingleImage(
-            original,
-            downloadId,
-            signal,
-            mangaId,
-            chapterNumber
-          );
-          if (retried) {
-            downloadedImages[idx] = retried;
-            progress.downloadedImages++;
-            progress.failedImages = Math.max(0, progress.failedImages - 1);
-          }
-        } catch {
-          // Keep the failed entry; summary below decides if enough succeeded.
-        }
       }
-
-      progress.progress = Math.round(
-        (progress.downloadedImages / progress.totalImages) * 100
-      );
-      await downloadQueueService.updateDownloadProgress(
-        downloadId,
-        progress.progress,
-        progress.downloadedImages,
-        progress.totalImages
-      );
-    }
-
-    // Check if we have enough successful downloads
-    const successfulDownloads = downloadedImages.filter(
-      (img) => img.downloadStatus !== ImageDownloadStatus.FAILED
-    ).length;
-
-    if (successfulDownloads === 0) {
-      throw new Error('All image downloads failed');
-    }
-
-    if (successfulDownloads < images.length * 0.8) {
-      throw new Error(
-        `Too many failed downloads: ${progress.failedImages}/${images.length} (need at least 80% success rate)`
-      );
+      if (
+        !isLastAttempt ||
+        failures.length > images.length * MAX_SKIPPED_PAGES_RATE
+      ) {
+        throw new Error(
+          `The source refused ${failures.length} of ${images.length} pages`
+        );
+      }
     }
 
     return downloadedImages;
@@ -1729,17 +1651,7 @@ class DownloadManagerService implements DownloadManager {
     signal: AbortSignal,
     mangaId: string,
     chapterNumber: string
-  ): Promise<ChapterImage | null> {
-    if (!image.originalUrl) {
-      if (isDebugEnabled()) {
-        this.log.warn('Service', 'Image has no URL', {
-          downloadId,
-          pageNumber: image.pageNumber,
-        });
-      }
-      return null;
-    }
-
+  ): Promise<ChapterImage> {
     try {
       const savedImage = await chapterStorageService.downloadAndSaveImage(
         mangaId,
@@ -1759,17 +1671,14 @@ class DownloadManagerService implements DownloadManager {
 
       return savedImage;
     } catch (error) {
-      if (signal.aborted) {
-        throw error;
+      if (!signal.aborted) {
+        this.log.warn('Service', `Image ${image.pageNumber} download failed`, {
+          downloadId,
+          pageNumber: image.pageNumber,
+          error: error instanceof Error ? error.message : 'Unknown error',
+        });
       }
-
-      this.log.warn('Service', `Image ${image.pageNumber} download failed`, {
-        downloadId,
-        pageNumber: image.pageNumber,
-        error: error instanceof Error ? error.message : 'Unknown error',
-      });
-
-      return null;
+      throw error;
     }
   }
 
@@ -1813,7 +1722,6 @@ class DownloadManagerService implements DownloadManager {
 
     this.pausedDownloads.set(downloadId, {
       reason,
-      status: 'paused',
       timestamp: Date.now(),
     });
 
@@ -1856,7 +1764,7 @@ class DownloadManagerService implements DownloadManager {
     const pausedInfo = this.pausedDownloads.get(downloadId);
     const context = this.downloadContexts.get(downloadId);
 
-    if (!pausedInfo || pausedInfo.status !== 'paused' || !context) {
+    if (!pausedInfo || !context) {
       if (isDebugEnabled()) {
         this.log.warn('Service', 'No paused download to resume', {
           downloadId,
@@ -1865,71 +1773,16 @@ class DownloadManagerService implements DownloadManager {
       return;
     }
 
-    this.pausedDownloads.set(downloadId, {
-      ...pausedInfo,
-      status: 'resuming',
-      timestamp: Date.now(),
-    });
+    await this.inFlight.get(downloadId);
+    // Paused again, cancelled or resumed elsewhere while the old run stopped.
+    if (this.pausedDownloads.get(downloadId) !== pausedInfo) return;
 
-    void this.persistPausedDownloads();
-
-    try {
-      await downloadQueueService.updateDownloadState(
-        downloadId,
-        DownloadStatus.DOWNLOADING
-      );
-
-      const abortController = await this.initializeActiveDownload(
-        downloadId,
-        context,
-        'resume'
-      );
-
-      const result =
-        context.chapterId && context.vrfToken
-          ? await this.performDownloadFromInterceptedRequest(
-              context.mangaId,
-              context.chapterNumber,
-              context.chapterId,
-              context.vrfToken,
-              downloadId,
-              abortController.signal,
-              context.refererUrl,
-              {
-                attempt: 1,
-                maxAttempts: MAX_RETRY_ATTEMPTS,
-                baseDelay: RETRY_DELAY_BASE,
-                multiplier: RETRY_DELAY_MULTIPLIER,
-              }
-            )
-          : await this.performModernChapterDownload(
-              context.mangaId,
-              context.chapterNumber,
-              downloadId,
-              abortController.signal,
-              {
-                attempt: 1,
-                maxAttempts: MAX_RETRY_ATTEMPTS,
-                baseDelay: RETRY_DELAY_BASE,
-                multiplier: RETRY_DELAY_MULTIPLIER,
-              }
-            );
-
-      await this.handleDownloadResult(downloadId, context, result);
-    } catch (error) {
-      this.pausedDownloads.set(downloadId, {
-        reason: pausedInfo.reason,
-        status: 'paused',
-        timestamp: Date.now(),
-      });
-
-      void this.persistPausedDownloads();
-
-      this.log.error('Service', 'Error while resuming download', {
-        downloadId,
-        error,
-      });
-    }
+    await this.downloadChapter(
+      context.mangaId,
+      context.chapterNumber,
+      context.chapterUrl ?? '',
+      context.mangaTitle
+    );
   }
 
   /**
@@ -2019,8 +1872,7 @@ class DownloadManagerService implements DownloadManager {
   }
 
   isDownloadPaused(downloadId: string): boolean {
-    const pausedInfo = this.pausedDownloads.get(downloadId);
-    return pausedInfo?.status === 'paused';
+    return this.pausedDownloads.has(downloadId);
   }
 
   /**

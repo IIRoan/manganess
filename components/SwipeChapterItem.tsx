@@ -17,6 +17,7 @@ import Reanimated, {
   type SharedValue,
 } from 'react-native-reanimated';
 import DownloadButton from './DownloadButton';
+import { getContrastText } from '@/constants/Colors';
 import { useDownloadStatus } from '@/hooks/useDownloadStatus';
 import { stripChapterPrefix } from '@/utils/stripChapterPrefix';
 
@@ -106,7 +107,11 @@ const SwipeActionButton = React.memo(
           accessibilityRole="button"
           accessibilityLabel={label}
         >
-          <Ionicons name={icon} size={22} color="#fff" />
+          <Ionicons
+            name={icon}
+            size={22}
+            color={getContrastText(backgroundColor)}
+          />
         </TouchableOpacity>
       </Reanimated.View>
     );
@@ -317,7 +322,7 @@ const SwipeableChapterItem: React.FC<SwipeableChapterItemProps> = ({
           {canMarkUnread && (
             <SwipeActionButton
               progress={progress}
-              backgroundColor={colors.notification}
+              backgroundColor={colors.secondaryText}
               buttonWidth={buttonWidth}
               onPress={() => {
                 closeSelf();
@@ -340,7 +345,7 @@ const SwipeableChapterItem: React.FC<SwipeableChapterItemProps> = ({
       isRead,
       colors.primary,
       colors.error,
-      colors.notification,
+      colors.secondaryText,
       chapter,
       closeSelf,
       onDownloadStart,
@@ -446,7 +451,7 @@ const SwipeableChapterItem: React.FC<SwipeableChapterItemProps> = ({
       containerStyle={[
         s.swipeContainer,
         {
-          borderBottomColor: colors.border + '30',
+          borderBottomColor: colors.border,
           backgroundColor: colors.background,
         },
         isLastItem && s.lastItem,
@@ -621,7 +626,6 @@ const s = StyleSheet.create({
   },
   date: {
     fontSize: 12,
-    opacity: 0.7,
     lineHeight: 16,
   },
   statusRow: {
@@ -660,6 +664,8 @@ export default React.memo(
   SwipeableChapterItem,
   (prev, next) =>
     prev.chapter.number === next.chapter.number &&
+    prev.chapter.title === next.chapter.title &&
+    prev.chapter.url === next.chapter.url &&
     prev.isRead === next.isRead &&
     prev.isLastItem === next.isLastItem &&
     prev.isCurrentlyLastRead === next.isCurrentlyLastRead &&

@@ -117,4 +117,24 @@ describe('shared persistence integration', () => {
       'bookmark_d',
     ]);
   });
+
+  it('loads a large library with two storage calls', async () => {
+    const ids = Array.from({ length: 500 }, (_, i) => `m${i}`);
+    await AsyncStorage.multiSet([
+      ['bookmarkKeys', JSON.stringify(ids.map((id) => `bookmark_${id}`))],
+      ...ids.map((id): [string, string] => [
+        `manga_${id}`,
+        id === 'm1' ? '{"broken' : JSON.stringify(manga(id)),
+      ]),
+    ]);
+    const multiGet = AsyncStorage.multiGet as jest.Mock;
+    multiGet.mockClear();
+    const bookmarks = ecosystem.getInstance(bookmarkListAtom);
+    await bookmarks.exports.refreshBookmarks();
+    // The initial load and the refresh each read the index and the records.
+    // (The storage mock routes getItem through multiGet.)
+    expect(multiGet.mock.calls.length).toBeLessThanOrEqual(4);
+    // One unreadable record must not hide the other 499.
+    expect(bookmarks.getState().bookmarks).toHaveLength(499);
+  });
 });

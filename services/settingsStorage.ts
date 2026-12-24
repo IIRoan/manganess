@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { SettingsAtomState } from '@/types/atoms';
+import { logger } from '@/utils/logger';
 
 export type StoredSettings = Partial<SettingsAtomState> & {
   searchLayout?: 'grid' | 'list';
@@ -11,7 +12,16 @@ const listeners = new Set<(settings: StoredSettings) => void>();
 
 async function readRecord(): Promise<StoredSettings> {
   const raw = await AsyncStorage.getItem(SETTINGS_KEY);
-  return raw ? JSON.parse(raw) : {};
+  try {
+    const parsed = raw ? JSON.parse(raw) : null;
+    if (parsed && typeof parsed === 'object') return parsed;
+  } catch (error) {
+    // Every write reads first, so an unreadable record must not block saving.
+    logger().error('Storage', 'Stored settings are unreadable, resetting', {
+      error,
+    });
+  }
+  return {};
 }
 
 export async function readStoredSettings(): Promise<StoredSettings> {

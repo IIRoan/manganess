@@ -8,7 +8,7 @@ import {
   ProgressBarPosition,
   ReaderProfiles,
 } from './settings';
-import { MangaData, MangaDetails } from './manga';
+import { MangaData } from './manga';
 import {
   DownloadQueueItem,
   DownloadErrorType,
@@ -128,26 +128,8 @@ export interface DownloadQueueAtomState {
 }
 
 // Offline Cache Atom State
-export interface CachedMangaDetails {
-  data: MangaDetails;
-  timestamp: number;
-  expiresAt: number;
-}
-
-export interface CachedSearchResults {
-  data: any;
-  timestamp: number;
-  expiresAt: number;
-}
-
 export interface CachedHomeData {
   data: any;
   timestamp: number;
   expiresAt: number;
-}
-
-export interface OfflineCacheAtomState {
-  mangaDetailsCache: Map<string, CachedMangaDetails>;
-  searchCache: Map<string, CachedSearchResults>;
-  homeCache: CachedHomeData | null;
 }

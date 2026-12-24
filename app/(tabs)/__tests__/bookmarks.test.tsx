@@ -210,7 +210,7 @@ describe('BookmarksScreen', () => {
       expect(queryByText('Loading...')).toBeNull();
     });
 
-    expect(getByText('My Bookmarks')).toBeTruthy();
+    expect(getByText('Saved')).toBeTruthy();
   });
 
   it('renders section tabs', async () => {
@@ -241,7 +241,7 @@ describe('BookmarksScreen', () => {
       expect(queryByText('Loading...')).toBeNull();
     });
 
-    expect(getByPlaceholderText('Search bookmarks...')).toBeTruthy();
+    expect(getByPlaceholderText('Search saved manga')).toBeTruthy();
   });
 
   it('filters bookmarks when searching', async () => {
@@ -255,7 +255,7 @@ describe('BookmarksScreen', () => {
       expect(queryAllByText('Loading...').length).toBe(0);
     });
 
-    const input = getByPlaceholderText('Search bookmarks...');
+    const input = getByPlaceholderText('Search saved manga');
     fireEvent.changeText(input, 'nonexistent');
 
     await act(async () => {
@@ -265,7 +265,7 @@ describe('BookmarksScreen', () => {
     await waitFor(() => {
       // Multiple empty states rendered for each section
       expect(
-        queryAllByText('No bookmarks found for "nonexistent"').length
+        queryAllByText('No saved manga found for "nonexistent"').length
       ).toBeGreaterThan(0);
     });
   });
@@ -327,7 +327,7 @@ describe('BookmarksScreen', () => {
       expect(queryByText('Loading...')).toBeNull();
     });
 
-    expect(queryByText('No reading manga found')).toBeTruthy();
+    expect(queryByText('Nothing in Reading yet')).toBeTruthy();
   });
 
   it('handles view mode load error', async () => {
@@ -474,7 +474,7 @@ describe('BookmarksScreen', () => {
       expect(queryByText('Loading...')).toBeNull();
     });
 
-    fireEvent.changeText(getByPlaceholderText('Search bookmarks...'), 'xyz');
+    fireEvent.changeText(getByPlaceholderText('Search saved manga'), 'xyz');
 
     await act(async () => {
       jest.runAllTimers();
@@ -588,7 +588,7 @@ describe('BookmarksScreen', () => {
       expect(queryByText('Loading...')).toBeNull();
     });
 
-    expect(queryByText('No reading manga found')).toBeTruthy();
+    expect(queryByText('Nothing in Reading yet')).toBeTruthy();
   });
 
   it('handles empty bookmark keys', async () => {
@@ -604,7 +604,7 @@ describe('BookmarksScreen', () => {
       expect(queryByText('Loading...')).toBeNull();
     });
 
-    expect(queryByText('No reading manga found')).toBeTruthy();
+    expect(queryByText('Nothing in Reading yet')).toBeTruthy();
   });
 
   it('refreshes on bookmarkChanged flag', async () => {
@@ -806,8 +806,7 @@ describe('BookmarksScreen', () => {
     });
 
     // Should show offline header
-    expect(getByText('Saved Manga (Offline)')).toBeTruthy();
-    expect(getByText('Offline')).toBeTruthy();
+    expect(getByText('Offline: downloaded manga only')).toBeTruthy();
   });
 
   it('skips manga when getDownloadedChapters throws error in offline mode', async () => {
@@ -839,7 +838,7 @@ describe('BookmarksScreen', () => {
     });
 
     // Should show empty state since all manga were skipped
-    expect(queryByText('No reading manga found')).toBeTruthy();
+    expect(queryByText('Nothing downloaded in Reading')).toBeTruthy();
   });
 
   it('closes search when toggling again', async () => {
@@ -862,7 +861,7 @@ describe('BookmarksScreen', () => {
 
     // Type something in search
     fireEvent.changeText(
-      getByPlaceholderText('Search bookmarks...'),
+      getByPlaceholderText('Search saved manga'),
       'test query'
     );
 
@@ -1064,7 +1063,7 @@ describe('BookmarksScreen', () => {
       jest.runAllTimers();
     });
 
-    const input = getByPlaceholderText('Search bookmarks...');
+    const input = getByPlaceholderText('Search saved manga');
     fireEvent.changeText(input, 'test');
 
     await act(async () => {
@@ -1592,7 +1591,7 @@ describe('BookmarksScreen', () => {
     });
 
     // Check Reading section empty state
-    expect(queryByText('No reading manga found')).toBeTruthy();
+    expect(queryByText('Nothing in Reading yet')).toBeTruthy();
 
     // Switch to To Read and check empty state
     fireEvent.press(getByText('To Read'));
@@ -1602,7 +1601,7 @@ describe('BookmarksScreen', () => {
     });
 
     await waitFor(() => {
-      expect(queryByText('No to read manga found')).toBeTruthy();
+      expect(queryByText('Nothing in To Read yet')).toBeTruthy();
     });
   });
 
@@ -1645,6 +1644,6 @@ describe('BookmarksScreen', () => {
     });
 
     // Verify the screen loaded with bookmarks header
-    expect(getByText('My Bookmarks')).toBeTruthy();
+    expect(getByText('Saved')).toBeTruthy();
   });
 });

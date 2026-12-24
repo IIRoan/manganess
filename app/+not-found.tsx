@@ -1,83 +1,24 @@
-import { Link, Stack } from 'expo-router';
-import {
-  StyleSheet,
-  View,
-  Text,
-  TouchableOpacity,
-  type ColorValue,
-} from 'react-native';
-import { useTheme, Theme } from 'expo-router/react-navigation';
-import { Ionicons } from '@expo/vector-icons';
+import { Stack, useRouter } from 'expo-router';
+import StateMessage from '@/components/StateMessage';
+import { Colors } from '@/constants/Colors';
 import { useMarkInteractive } from '@/hooks/useMarkInteractive';
+import { useTheme } from '@/hooks/useTheme';
 
 export default function NotFoundScreen() {
   useMarkInteractive();
-  const { colors } = useTheme();
-  const styles = getStyles(colors);
+  const router = useRouter();
+  const { actualTheme } = useTheme();
 
   return (
     <>
-      <Stack.Screen options={{ title: 'Oops!', headerShown: false }} />
-      <View style={styles.container}>
-        <View style={styles.content}>
-          <Ionicons
-            name="alert-circle-outline"
-            size={80}
-            color={colors.primary}
-          />
-          <Text style={styles.title}>Page Not Found</Text>
-          <Text style={styles.message}>
-            The page you&apos;re looking for doesn&apos;t exist or has been
-            moved.
-          </Text>
-          <Link href="/" asChild>
-            <TouchableOpacity style={styles.button}>
-              <Text style={styles.buttonText}>Go to Home</Text>
-            </TouchableOpacity>
-          </Link>
-        </View>
-      </View>
+      <Stack.Screen options={{ title: 'Page not found', headerShown: false }} />
+      <StateMessage
+        icon="help-outline"
+        title="Page not found"
+        message="This page does not exist or has moved."
+        action={{ label: 'Go to Home', onPress: () => router.replace('/') }}
+        style={{ flex: 1, backgroundColor: Colors[actualTheme].background }}
+      />
     </>
   );
 }
-
-const getStyles = (colors: {
-  [K in keyof Theme['colors']]: ColorValue;
-}) =>
-  StyleSheet.create({
-    container: {
-      flex: 1,
-      backgroundColor: colors.card,
-      alignItems: 'center',
-      justifyContent: 'center',
-      padding: 20,
-    },
-    content: {
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    title: {
-      fontSize: 24,
-      fontWeight: 'bold',
-      color: colors.text,
-      marginTop: 20,
-      marginBottom: 10,
-    },
-    message: {
-      fontSize: 16,
-      color: colors.text,
-      textAlign: 'center',
-      marginBottom: 30,
-    },
-    button: {
-      backgroundColor: colors.primary,
-      paddingHorizontal: 20,
-      paddingVertical: 10,
-      borderRadius: 5,
-    },
-    buttonText: {
-      color: colors.card,
-      fontSize: 16,
-      fontWeight: 'bold',
-    },
-  });

@@ -50,7 +50,7 @@ const getNumericChapterValue = (chapter?: string): number | null => {
   return Number.isFinite(parsed) ? parsed : null;
 };
 
-const resolveLastReadChapter = (
+export const resolveLastReadChapter = (
   sourceLastReadChapter?: string,
   targetLastReadChapter?: string,
   readChapters: string[] = []
@@ -58,7 +58,8 @@ const resolveLastReadChapter = (
   const explicitChapters = [
     sourceLastReadChapter,
     targetLastReadChapter,
-  ].filter((chapter): chapter is string => Boolean(chapter));
+    // Older versions stored "NaN" for a chapter with a name.
+  ].filter((chapter): chapter is string => !!chapter && chapter !== 'NaN');
 
   const explicitValues = explicitChapters
     .map((chapter) => ({
@@ -90,7 +91,8 @@ const resolveLastReadChapter = (
     )
     .sort((left, right) => right.value - left.value);
 
-  return chapterValues[0]?.chapter;
+  // A chapter can have a name instead of a number ("Oneshot").
+  return chapterValues[0]?.chapter ?? readChapters[0];
 };
 
 // TODO: Re-enable AniList sync once the frontend integration is stabilised.
@@ -123,9 +125,10 @@ function enqueueMangaDataWrite<T>(
   return next;
 }
 
+/** Rejects when storage cannot be read, so an update never starts from "no record". */
 async function readMangaDataRecord(id: string): Promise<MangaData | null> {
+  const value = await AsyncStorage.getItem(`${MANGA_STORAGE_PREFIX}${id}`);
   try {
-    const value = await AsyncStorage.getItem(`${MANGA_STORAGE_PREFIX}${id}`);
     return value ? JSON.parse(value) : null;
   } catch (e) {
     console.error('Error reading manga data:', e);
@@ -144,7 +147,10 @@ export const getMangaData = async (id: string): Promise<MangaData | null> => {
     return existing;
   }
 
-  const pending = readMangaDataRecord(id);
+  const pending = readMangaDataRecord(id).catch((e) => {
+    console.error('Error reading manga data:', e);
+    return null;
+  });
 
   inflightMangaData.set(id, pending);
   try {
@@ -179,24 +185,11 @@ export async function pruneStaleBookmarkIndexEntries(): Promise<number> {
   try {
     let removed = 0;
     await updateBookmarkIndex(async (bookmarkKeys) => {
-      const kept: string[] = [];
-      for (const key of bookmarkKeys) {
-        const id = key.replace('bookmark_', '');
-        if (!id) {
-          removed += 1;
-          continue;
-        }
-
-        const manga = await AsyncStorage.getItem(
-          `${MANGA_STORAGE_PREFIX}${id}`
-        );
-        if (manga) {
-          kept.push(key);
-        } else {
-          removed += 1;
-        }
-      }
-
+      const storedKeys = new Set(await AsyncStorage.getAllKeys());
+      const kept = bookmarkKeys.filter((key) =>
+        storedKeys.has(key.replace('bookmark_', MANGA_STORAGE_PREFIX))
+      );
+      removed = bookmarkKeys.length - kept.length;
       return kept;
     });
 
@@ -220,15 +213,9 @@ async function persistMangaDataRecord(data: MangaData): Promise<void> {
   await AsyncStorage.setItem(BOOKMARK_CHANGED_KEY, 'true');
 }
 
-export const setMangaData = async (data: MangaData): Promise<void> => {
-  await enqueueMangaDataWrite(data.id, async () => {
-    try {
-      await persistMangaDataRecord(data);
-    } catch (e) {
-      console.error('Error saving manga data:', e);
-    }
-  });
-};
+/** Rejects when the write fails, so callers never report or delete on a lost save. */
+export const setMangaData = (data: MangaData): Promise<void> =>
+  enqueueMangaDataWrite(data.id, () => persistMangaDataRecord(data));
 
 export async function updateMangaData(
   id: string,
@@ -297,6 +284,41 @@ export const fetchBookmarkStatus = async (
   return mangaData?.bookmarkStatus || null;
 };
 
+/** What the caller knows can be older or shorter than what is stored: only add. */
+const mergeReadChapters = (
+  existing: MangaData | null,
+  chapters: string[]
+): Pick<MangaData, 'readChapters' | 'lastReadChapter'> => {
+  const readChapters = Array.from(
+    new Set([...(existing?.readChapters ?? []), ...chapters])
+  );
+  const lastReadChapter = resolveLastReadChapter(
+    undefined,
+    undefined,
+    readChapters
+  );
+  return { readChapters, ...(lastReadChapter ? { lastReadChapter } : {}) };
+};
+
+/** Creates the record when there is none. Returns every read chapter. */
+const addReadChapters = async (
+  id: string,
+  mangaDetails: any,
+  chapters: string[]
+): Promise<string[]> => {
+  const saved = await updateMangaData(id, (existing) => ({
+    id,
+    title: decode(mangaDetails?.title || ''),
+    bannerImage: mangaDetails?.bannerImage || '',
+    bookmarkStatus: null,
+    totalChapters: mangaDetails?.chapters?.length ?? 0,
+    ...existing,
+    ...mergeReadChapters(existing, chapters),
+    lastUpdated: Date.now(),
+  }));
+  return saved?.readChapters ?? chapters;
+};
+
 const markAllChaptersAsRead = async (
   id: string,
   mangaDetails: any,
@@ -307,35 +329,22 @@ const markAllChaptersAsRead = async (
       const allChapterNumbers = mangaDetails.chapters.map(
         (chapter: any) => chapter.number
       );
-      const mangaData = (await getMangaData(id)) || {
-        id,
-        title: decode(mangaDetails.title || ''),
-        bannerImage: mangaDetails.bannerImage || '',
-        bookmarkStatus: null,
-        readChapters: [],
-        lastUpdated: Date.now(),
-        totalChapters: mangaDetails.chapters.length,
-      };
-
-      // Get the highest chapter number to set as lastReadChapter
-      const lastChapter = Math.max(
-        ...allChapterNumbers.map((num: string) => parseFloat(num))
-      ).toString();
-      await setMangaData({
-        ...mangaData,
-        readChapters: allChapterNumbers,
-        lastReadChapter: lastChapter,
-        lastUpdated: Date.now(),
-      });
-      setReadChapters(allChapterNumbers);
+      setReadChapters(
+        await addReadChapters(id, mangaDetails, allChapterNumbers)
+      );
     } else {
       console.log('No chapters to mark as read');
     }
   } catch (error) {
     console.error('Error marking all chapters as read:', error);
+    Alert.alert(
+      'Error',
+      'Failed to mark the chapters as read. Please try again.'
+    );
   }
 };
 
+/** Tells the user about a failure itself, and then resolves to false. */
 export const saveBookmark = async (
   id: string,
   status: BookmarkStatus,
@@ -343,64 +352,70 @@ export const saveBookmark = async (
   readChapters: string[],
   setBookmarkStatus: (status: string | null) => void,
   setIsAlertVisible: (visible: boolean) => void,
-  setReadChapters: (chapters: string[]) => void
-) => {
+  setReadChapters: (chapters: string[]) => void,
+  /** For when `mangaDetails` holds only part of a long chapter list. */
+  loadAllChapters?: () => Promise<MangaDetails['chapters']>
+): Promise<boolean> => {
   try {
-    const existing = await getMangaData(id);
-    const headerSnapshot = extractMangaHeader(
-      {
-        id,
-        title: decode(mangaDetails?.title || existing?.title || ''),
-        bannerImage: mangaDetails?.bannerImage || existing?.bannerImage || '',
-        alternativeTitle: mangaDetails?.alternativeTitle ?? '',
-        status: mangaDetails?.status ?? '',
-        description: mangaDetails?.description ?? '',
-        author: mangaDetails?.author ?? [],
-        published: mangaDetails?.published ?? '',
-        genres: mangaDetails?.genres ?? [],
-        rating: mangaDetails?.rating ?? '',
-        reviewCount: mangaDetails?.reviewCount ?? '',
-        totalChapters:
-          mangaDetails?.totalChapters ?? mangaDetails?.chapters?.length,
-        type: mangaDetails?.type,
-      },
-      id
-    );
-    const mangaData = applyHeaderToMangaData(
-      {
-        ...(existing ?? {
+    await updateMangaData(id, (existing) => {
+      const headerSnapshot = extractMangaHeader(
+        {
+          id,
+          title: decode(mangaDetails?.title || existing?.title || ''),
+          bannerImage: mangaDetails?.bannerImage || existing?.bannerImage || '',
+          alternativeTitle: mangaDetails?.alternativeTitle ?? '',
+          status: mangaDetails?.status ?? '',
+          description: mangaDetails?.description ?? '',
+          author: mangaDetails?.author ?? [],
+          published: mangaDetails?.published ?? '',
+          genres: mangaDetails?.genres ?? [],
+          rating: mangaDetails?.rating ?? '',
+          reviewCount: mangaDetails?.reviewCount ?? '',
+          totalChapters:
+            mangaDetails?.totalChapters ?? mangaDetails?.chapters?.length,
+          type: mangaDetails?.type,
+        },
+        id
+      );
+      const mangaData = applyHeaderToMangaData(
+        {
+          ...(existing ?? {
+            id,
+            title: headerSnapshot.title,
+            bannerImage: headerSnapshot.bannerImage,
+            bookmarkStatus: status,
+            readChapters: [],
+            lastUpdated: Date.now(),
+          }),
           id,
           title: headerSnapshot.title,
           bannerImage: headerSnapshot.bannerImage,
           bookmarkStatus: status,
-          readChapters,
           lastUpdated: Date.now(),
-        }),
-        id,
-        title: headerSnapshot.title,
-        bannerImage: headerSnapshot.bannerImage,
-        bookmarkStatus: status,
-        readChapters,
-        lastUpdated: Date.now(),
-        ...(typeof headerSnapshot.totalChapters === 'number'
-          ? { totalChapters: headerSnapshot.totalChapters }
-          : typeof existing?.totalChapters === 'number'
-            ? { totalChapters: existing.totalChapters }
-            : {}),
-      },
-      headerSnapshot
-    );
-    mangaData.bookmarkStatus = status;
-    mangaData.readChapters = readChapters;
+          ...(typeof headerSnapshot.totalChapters === 'number'
+            ? { totalChapters: headerSnapshot.totalChapters }
+            : typeof existing?.totalChapters === 'number'
+              ? { totalChapters: existing.totalChapters }
+              : {}),
+        },
+        headerSnapshot
+      );
+      mangaData.bookmarkStatus = status;
+      Object.assign(mangaData, mergeReadChapters(existing, readChapters));
 
-    if (status === 'Reading' && mangaDetails?.chapters?.length > 0) {
-      mangaData.lastNotifiedChapter = mangaDetails.chapters[0].number;
-    }
+      if (status === 'Reading' && mangaDetails?.chapters?.length > 0) {
+        mangaData.lastNotifiedChapter = mangaDetails.chapters[0].number;
+      }
 
-    await setMangaData(mangaData);
+      return mangaData;
+    });
 
-    // Cache manga details for offline access when bookmarked
-    if (mangaDetails) {
+    // Cache manga details for offline access when bookmarked. Cards have no
+    // chapter list: caching theirs as fresh would hide the real one.
+    const hasChapters = mangaDetails?.chapters?.length > 0;
+    if (!hasChapters) {
+      await offlineCacheService.updateMangaBookmarkStatus(id, true);
+    } else {
       await offlineCacheService.cacheMangaDetails(
         id,
         { ...mangaDetails, id },
@@ -411,7 +426,7 @@ export const saveBookmark = async (
     setBookmarkStatus(status);
     setIsAlertVisible(false);
 
-    if (status === 'Read') {
+    if (status === 'Read' && hasChapters) {
       Alert.alert(
         'Mark All Chapters as Read',
         'Do you want to mark all chapters as read?',
@@ -421,15 +436,14 @@ export const saveBookmark = async (
             style: 'cancel',
             onPress: async () => {
               // Update lastReadChapter to the highest read chapter
-              if (readChapters.length > 0) {
-                const highestReadChapter = Math.max(
-                  ...readChapters.map((num: string) => parseFloat(num))
-                ).toString();
-                await setMangaData({
-                  ...mangaData,
-                  lastReadChapter: highestReadChapter,
-                });
-              }
+              await updateMangaData(
+                id,
+                (existing) =>
+                  existing && {
+                    ...existing,
+                    ...mergeReadChapters(existing, []),
+                  }
+              );
               // TODO: AniList sync disabled - re-enable when frontend integration is ready
               // await updateAniListStatusForBookmark(
               //   mangaDetails?.title,
@@ -442,7 +456,13 @@ export const saveBookmark = async (
           {
             text: 'Yes',
             onPress: async () => {
-              await markAllChaptersAsRead(id, mangaDetails, setReadChapters);
+              await markAllChaptersAsRead(
+                id,
+                loadAllChapters
+                  ? { ...mangaDetails, chapters: await loadAllChapters() }
+                  : mangaDetails,
+                setReadChapters
+              );
               // TODO: AniList sync disabled - re-enable when frontend integration is ready
               // await updateAniListStatusForBookmark(
               //   mangaDetails?.title,
@@ -463,32 +483,51 @@ export const saveBookmark = async (
       //   mangaDetails?.chapters.length
       // );
     }
+    return true;
   } catch (error) {
     console.error('Error saving bookmark:', error);
     Alert.alert('Error', 'Failed to update status. Please try again.');
+    return false;
   }
 };
 
+/**
+ * Takes a manga out of the library. Its record stays, because that also holds
+ * the reading progress. Returns the remaining bookmark index.
+ */
+export async function unbookmarkManga(id: string): Promise<string[]> {
+  const keys = await enqueueMangaDataWrite(id, async () => {
+    const existing = await readMangaDataRecord(id);
+    if (existing) {
+      await AsyncStorage.setItem(
+        `${MANGA_STORAGE_PREFIX}${id}`,
+        JSON.stringify({ ...existing, bookmarkStatus: null })
+      );
+    }
+    return updateBookmarkIndex((current) =>
+      current.filter((key) => key !== `bookmark_${id}`)
+    );
+  });
+  await AsyncStorage.setItem(BOOKMARK_CHANGED_KEY, 'true');
+  await offlineCacheService.updateMangaBookmarkStatus(id, false);
+  return keys;
+}
+
+/** Resolves to false when the bookmark is still there. */
 export const removeBookmark = async (
   id: string,
   setBookmarkStatus: (status: string | null) => void,
   setIsAlertVisible: (visible: boolean) => void
-) => {
+): Promise<boolean> => {
   try {
-    await AsyncStorage.removeItem(`${MANGA_STORAGE_PREFIX}${id}`);
-
-    await updateBookmarkIndex((keys) =>
-      keys.filter((key) => key !== `bookmark_${id}`)
-    );
-
-    // Update offline cache to mark as not bookmarked
-    await offlineCacheService.updateMangaBookmarkStatus(id, false);
+    await unbookmarkManga(id);
 
     setBookmarkStatus(null);
     setIsAlertVisible(false);
-    await AsyncStorage.setItem(BOOKMARK_CHANGED_KEY, 'true');
+    return true;
   } catch (error) {
     console.error('Error removing bookmark:', error);
+    return false;
   }
 };
 
@@ -514,7 +553,7 @@ export const replaceBookmark = async (
     getMangaData(normalizedTargetId),
   ]);
 
-  if (!sourceManga) {
+  if (!sourceManga || sourceManga.bookmarkStatus === null) {
     throw new Error('Original bookmark could not be found');
   }
 
@@ -607,10 +646,6 @@ export const getBookmarkPopupConfig = (
   handleSaveBookmark: (status: BookmarkStatus) => void,
   handleRemoveBookmark: () => void
 ) => {
-  // Truncate title if too long for popup
-  const displayTitle =
-    mangaTitle.length > 25 ? mangaTitle.substring(0, 25) + '...' : mangaTitle;
-
   const baseOptions = [
     {
       text: 'To Read',
@@ -639,17 +674,16 @@ export const getBookmarkPopupConfig = (
   ];
 
   return {
-    title: bookmarkStatus
-      ? `Update "${displayTitle}"`
-      : `Bookmark "${displayTitle}"`,
+    title: mangaTitle,
     options: bookmarkStatus
       ? [
           ...baseOptions,
           {
-            text: 'Unbookmark',
+            text: 'Remove bookmark',
             onPress: handleRemoveBookmark,
-            icon: 'close-circle-outline' as IconName,
+            icon: 'trash-outline' as IconName,
             isSelected: false,
+            destructive: true,
           },
         ]
       : baseOptions,
@@ -685,32 +719,25 @@ export const getChapterLongPressAlertConfig = (
                   .filter((ch: any) => {
                     const currentChapter = parseFloat(ch.number);
                     const selectedChapter = parseFloat(chapterNumber);
-                    return currentChapter <= selectedChapter;
+                    return (
+                      ch.number === chapterNumber ||
+                      currentChapter <= selectedChapter
+                    );
                   })
                   .map((ch: any) => ch.number) || [];
 
-              const mangaData = await getMangaData(id);
-              if (mangaData) {
-                const updatedReadChapters = Array.from(
-                  new Set([...readChapters, ...chaptersToMark])
-                );
-                const highestChapter = Math.max(
-                  ...updatedReadChapters.map((ch) => parseFloat(ch))
-                ).toString();
-                await setMangaData({
-                  ...mangaData,
-                  readChapters: updatedReadChapters,
-                  lastReadChapter: highestChapter, // Using highest chapter number
-                  lastUpdated: Date.now(),
-                });
-                setReadChapters(updatedReadChapters);
+              setReadChapters(
+                await addReadChapters(id, mangaDetails, [
+                  ...readChapters,
+                  ...chaptersToMark,
+                ])
+              );
 
-                // Call success callback with the count of newly marked chapters
-                const newlyMarkedCount = chaptersToMark.filter(
-                  (ch: string) => !readChapters.includes(ch)
-                ).length;
-                onSuccess?.(newlyMarkedCount, chapterNumber);
-              }
+              // Call success callback with the count of newly marked chapters
+              const newlyMarkedCount = chaptersToMark.filter(
+                (ch: string) => !readChapters.includes(ch)
+              ).length;
+              onSuccess?.(newlyMarkedCount, chapterNumber);
             } catch (error) {
               console.error('Error marking chapters as read:', error);
               onError?.();

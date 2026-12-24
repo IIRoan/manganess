@@ -117,6 +117,26 @@ describe('telemetryService', () => {
     );
   });
 
+  it('never sends the address of what someone was reading', async () => {
+    const error = new Error(
+      'Could not extract chapter ID from chapter page: https://mangafire.to/read/one-piece.dkw/en/chapter-5'
+    );
+    reportErrorEvent({
+      name: 'app.exception',
+      level: 'error',
+      message: error.message,
+      stack: error.stack!,
+    });
+    await waitForCalls(2);
+
+    const { body } = (global.fetch as jest.Mock).mock.calls[1][1];
+    expect(body).not.toContain('one-piece');
+    expect(JSON.parse(body)).toMatchObject({
+      message: 'Could not extract chapter ID from chapter page: [url]',
+      stack: expect.stringContaining('telemetryService.test'),
+    });
+  });
+
   it('posts metrics with the stored install token', async () => {
     (requireOptionalNativeModule as jest.Mock).mockReturnValue({});
     resetTelemetryForTests();

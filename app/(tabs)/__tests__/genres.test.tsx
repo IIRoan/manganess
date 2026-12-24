@@ -1,4 +1,5 @@
 import { render, fireEvent, waitFor, act } from '@testing-library/react-native';
+import { BackHandler } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import GenresScreen from '../genres';
@@ -15,6 +16,8 @@ jest.mock('expo-router', () => ({
     back: jest.fn(),
     navigate: jest.fn(),
   },
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  useFocusEffect: (effect: () => void) => require('react').useEffect(effect),
 }));
 
 jest.mock('@/hooks/useTheme', () => ({
@@ -195,20 +198,29 @@ describe('GenresScreen', () => {
     // Back button should be present (Ionicons arrow-back)
   });
 
-  it('goes back to genre list when back button is pressed', async () => {
-    const { getByText } = renderScreen();
+  it.each(['the arrow', "Android's Back button"])(
+    'goes back to the genre list with %s',
+    async (control) => {
+      const listen = jest.spyOn(BackHandler, 'addEventListener');
+      const { getByText, getByLabelText, queryByText } = renderScreen();
+      await act(async () => {
+        fireEvent.press(getByText('Action'));
+      });
+      await waitFor(() => expect(getByText('Action Manga')).toBeTruthy());
 
-    await act(async () => {
-      fireEvent.press(getByText('Action'));
-    });
+      await act(async () => {
+        if (control === 'the arrow') {
+          fireEvent.press(getByLabelText('Go back to genres'));
+        } else {
+          expect(listen.mock.lastCall?.[1]({} as never)).toBe(true);
+        }
+      });
 
-    await waitFor(() => {
-      expect(getByText('Action Manga')).toBeTruthy();
-    });
-
-    // Find TouchableOpacity with back arrow and press it
-    // The back button is rendered before the genre title
-  });
+      expect(queryByText('Action Manga')).toBeNull();
+      expect(getByText('Comedy')).toBeTruthy();
+      listen.mockRestore();
+    }
+  );
 
   it('shows loading state when fetching manga', async () => {
     let resolvePromise: (value: any) => void;
@@ -262,8 +274,46 @@ describe('GenresScreen', () => {
     });
 
     await waitFor(() => {
+      expect(getByText('Could not load this genre')).toBeTruthy();
+    });
+
+    mockedAxios.get.mockResolvedValue({ data: sampleGenreApiResponse });
+    await act(async () => {
+      fireEvent.press(getByText('Try Again'));
+    });
+    await waitFor(() => {
+      expect(getByText('One Piece')).toBeTruthy();
+    });
+  });
+
+  it('ignores a slow answer for a genre the user already left', async () => {
+    let answerAction: (value: any) => void = () => {};
+    mockedAxios.get.mockImplementation((_url, config: any) =>
+      config?.params?.genres?.[0] === 'action'
+        ? new Promise((resolve) => (answerAction = resolve))
+        : Promise.resolve({ data: { items: [] } })
+    );
+    const { getByText, getByLabelText, queryByText } = renderScreen();
+    await act(async () => {
+      fireEvent.press(getByText('Action'));
+    });
+    await act(async () => {
+      fireEvent.press(getByLabelText('Go back to genres'));
+    });
+    await act(async () => {
+      fireEvent.press(getByText('Comedy'));
+    });
+    await waitFor(() => {
       expect(getByText('No manga found for this genre')).toBeTruthy();
     });
+
+    await act(async () => {
+      answerAction({ data: sampleGenreApiResponse });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(getByText('Comedy Manga')).toBeTruthy();
+    expect(queryByText('One Piece')).toBeNull();
   });
 
   it('navigates to home when back button pressed on genre list', async () => {
@@ -347,7 +397,7 @@ describe('GenresScreen', () => {
     });
 
     await waitFor(() => {
-      expect(getByText('No manga found for this genre')).toBeTruthy();
+      expect(getByText('Could not load this genre')).toBeTruthy();
     });
   });
 

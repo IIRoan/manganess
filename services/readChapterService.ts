@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getMangaData, setMangaData, updateMangaData } from './bookmarkService';
+import { mangaIdFromRecordKey } from './bookmarkIndex';
 import { MangaData } from '@/types';
 import { isDebugEnabled } from '@/constants/env';
 import { logger } from '@/utils/logger';
@@ -12,6 +13,14 @@ export interface LastReadManga {
   chapterNumber: string;
   timestamp: number;
 }
+
+/** Null when every chapter has a name instead of a number ("Oneshot"). */
+const highestChapter = (chapters: string[]): string | null => {
+  const numbers = chapters
+    .map((chapter) => Number.parseFloat(chapter))
+    .filter(Number.isFinite);
+  return numbers.length > 0 ? String(Math.max(...numbers)) : null;
+};
 
 export const getReadChapters = async (mangaId: string): Promise<string[]> => {
   try {
@@ -32,12 +41,7 @@ export const getLastReadChapter = async (
       return 'Not started';
     }
 
-    // Calculate the highest chapter number from readChapters array
-    const highestChapter = Math.max(
-      ...mangaData.readChapters.map((ch) => parseFloat(ch))
-    ).toString();
-
-    return `Chapter ${highestChapter}`;
+    return `Chapter ${highestChapter(mangaData.readChapters) ?? mangaData.readChapters[0]}`;
   } catch (error) {
     logger().error('Service', 'Error getting last read chapter', { error });
     return null;
@@ -72,12 +76,8 @@ export const getLastReadChapters = async (
           return;
         }
 
-        const highestChapter = Math.max(
-          ...mangaData.readChapters.map((chapter) => Number.parseFloat(chapter))
-        );
-        chapters[id] = Number.isFinite(highestChapter)
-          ? `Chapter ${highestChapter}`
-          : null;
+        const highest = highestChapter(mangaData.readChapters);
+        chapters[id] = highest && `Chapter ${highest}`;
       } catch {
         chapters[id] = null;
       }
@@ -104,13 +104,10 @@ export const markChapterAsRead = async (
       const updatedReadChapters = Array.from(
         new Set([...currentReadChapters, chapterNumber])
       );
-      const highestChapter = Math.max(
-        ...updatedReadChapters.map((ch) => parseFloat(ch))
-      ).toString();
       await setMangaData({
         ...mangaData,
         readChapters: updatedReadChapters,
-        lastReadChapter: highestChapter,
+        lastReadChapter: highestChapter(updatedReadChapters) ?? chapterNumber,
         lastUpdated: Date.now(),
       });
 
@@ -143,9 +140,7 @@ export const markChapterAsUnread = async (
         (chapter) => chapter !== chapterNumber
       );
       const lastReadChapter =
-        readChapters.length > 0
-          ? Math.max(...readChapters.map((ch) => parseFloat(ch))).toString()
-          : '';
+        highestChapter(readChapters) ?? readChapters[0] ?? '';
 
       const lastReadManga = await getLastReadManga();
       if (
@@ -213,28 +208,27 @@ export const getRecentlyReadManga = async (
   limit: number = 6
 ): Promise<MangaData[]> => {
   try {
-    // Get all AsyncStorage keys
     const allKeys = await AsyncStorage.getAllKeys();
-
-    // Filter for manga data keys (manga_*)
-    const mangaKeys = allKeys.filter(
-      (key) => key.startsWith('manga_') && !key.includes('_read_chapters')
+    const entries = await AsyncStorage.multiGet(
+      allKeys.filter((key) => mangaIdFromRecordKey(key) !== null)
     );
 
-    const mangaDataArray = await Promise.all(
-      mangaKeys.map(async (key) => {
-        const data = await AsyncStorage.getItem(key);
-        return data ? (JSON.parse(data) as MangaData) : null;
-      })
-    );
-
-    const validManga = mangaDataArray.filter(
-      (manga): manga is MangaData =>
-        manga !== null &&
-        manga.readChapters &&
-        manga.readChapters.length > 0 &&
-        !!manga.bannerImage
-    );
+    const validManga = entries.flatMap(([key, raw]) => {
+      try {
+        const manga = JSON.parse(raw ?? 'null') as MangaData | null;
+        if (!manga?.readChapters?.length || !manga.bannerImage) return [];
+        // The stored field is optional; the chapters read always say it.
+        const lastReadChapter =
+          highestChapter(manga.readChapters) ?? manga.readChapters[0]!;
+        return [{ ...manga, lastReadChapter }];
+      } catch (error) {
+        logger().warn('Storage', 'Skipped a corrupt manga record', {
+          key,
+          error,
+        });
+        return [];
+      }
+    });
 
     // Sort by lastUpdated timestamp (descending)
     validManga.sort((a, b) => (b.lastUpdated || 0) - (a.lastUpdated || 0));

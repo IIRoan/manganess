@@ -158,6 +158,7 @@ class MangaFireVrfBridge {
   private lastHostEvent: string | null = null;
   /** Set when Cloudflare returns origin-down (521–523) for the host document. */
   private originDownStatus: number | null = null;
+  private originDownAt = 0;
   private pending: PendingVrfRequest[] = [];
   private pendingApi: PendingApiRequest[] = [];
   private uiListeners = new Set<(state: MangaFireVrfHostUiState) => void>();
@@ -255,6 +256,10 @@ class MangaFireVrfBridge {
       this.challengeSeen = false;
       this.challengeDismissed = false;
       this.notifyHostUi();
+      // The dead page can never answer. A new generation makes fetchJson wait
+      // for the replacement and ask again.
+      this.adapterGeneration += 1;
+      this.rejectInFlight(new MangaFireAdapterError('host restarted'));
       return;
     }
 
@@ -280,6 +285,7 @@ class MangaFireVrfBridge {
   }
 
   private markOriginDown(status: number) {
+    this.originDownAt = Date.now();
     if (
       this.originDownStatus === status &&
       !this.readyWaiters.length &&
@@ -815,6 +821,14 @@ class MangaFireVrfBridge {
   }
 
   private async waitUntilReady(): Promise<void> {
+    // One failed load (say, starting offline) must not block every later one.
+    if (
+      this.originDownStatus != null &&
+      Date.now() - this.originDownAt >= HOST_RELOAD_AFTER_MS
+    ) {
+      this.beginOriginRecheck();
+    }
+
     if (this.originDownStatus != null) {
       throw createHttpError(
         this.originDownStatus,
@@ -1014,7 +1028,7 @@ class MangaFireVrfBridge {
     });
   }
 
-  private rejectAllPending(error: Error) {
+  private rejectInFlight(error: Error) {
     for (const request of this.pending) {
       clearTimeout(request.timeoutId);
       request.reject(error);
@@ -1026,6 +1040,10 @@ class MangaFireVrfBridge {
       request.reject(error);
     }
     this.pendingApi = [];
+  }
+
+  private rejectAllPending(error: Error) {
+    this.rejectInFlight(error);
 
     for (const waiter of this.readyWaiters) {
       clearTimeout(waiter.timeoutId);

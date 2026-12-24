@@ -310,11 +310,10 @@ const BackButton: React.FC<BackButtonProps> = ({
           activeOpacity: 0.7,
         };
 
+  // "Back" stands for "previous page unknown".
   const finalAccessibilityLabel =
-    accessibilityLabel || `Go back to ${backLabel}`;
-  const finalAccessibilityHint =
-    accessibilityHint ||
-    `Navigate back to the previous ${backLabel.toLowerCase()} page`;
+    accessibilityLabel ||
+    (backLabel === 'Back' ? 'Go back' : `Go back to ${backLabel}`);
 
   return (
     <>
@@ -322,7 +321,7 @@ const BackButton: React.FC<BackButtonProps> = ({
         style={getContainerStyle()}
         accessibilityRole="button"
         accessibilityLabel={finalAccessibilityLabel}
-        accessibilityHint={finalAccessibilityHint}
+        accessibilityHint={accessibilityHint}
         {...buttonProps}
       >
         {variant === 'smart' || variant === 'enhanced' ? (

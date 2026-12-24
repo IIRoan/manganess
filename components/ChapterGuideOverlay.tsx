@@ -99,10 +99,10 @@ export const ChapterGuideOverlay: React.FC<ChapterGuideOverlayProps> = ({
               style={[styles.guideContent, { marginTop: insets.top + 100 }]}
             >
               <Text style={[styles.guideTitle, { color: colors.primary }]}>
-                Navigation Controls
+                Reader controls
               </Text>
               <Text style={[styles.guideExplanation, { color: colors.text }]}>
-                Try using the controls at the top:
+                At the top of the page:
               </Text>
               <View style={styles.guideRow}>
                 <View
@@ -118,7 +118,7 @@ export const ChapterGuideOverlay: React.FC<ChapterGuideOverlayProps> = ({
                   />
                 </View>
                 <Text style={[styles.guideText, { color: colors.text }]}>
-                  Return to details page
+                  Back to the manga page
                 </Text>
               </View>
               <View style={styles.guideRow}>
@@ -131,7 +131,7 @@ export const ChapterGuideOverlay: React.FC<ChapterGuideOverlayProps> = ({
                   <Ionicons name="menu" size={24} color={colors.primary} />
                 </View>
                 <Text style={[styles.guideText, { color: colors.text }]}>
-                  Tap title area to browse all chapters
+                  Tap the title to see all chapters
                 </Text>
               </View>
               <View style={styles.guideRow}>
@@ -148,12 +148,9 @@ export const ChapterGuideOverlay: React.FC<ChapterGuideOverlayProps> = ({
                   />
                 </View>
                 <Text style={[styles.guideText, { color: colors.text }]}>
-                  Navigate between chapters
+                  Previous or next chapter
                 </Text>
               </View>
-              <Text style={[styles.guideNote, { color: colors.text + '80' }]}>
-                Works for both manga and manhwa
-              </Text>
             </View>
           </>
         );
@@ -165,7 +162,7 @@ export const ChapterGuideOverlay: React.FC<ChapterGuideOverlayProps> = ({
               <View style={styles.mainTapArea} pointerEvents="none" />
               <View style={styles.guideContent}>
                 <Text style={[styles.guideTitle, { color: colors.primary }]}>
-                  Interactive Area
+                  Show or hide the controls
                 </Text>
                 <View style={styles.guideRow}>
                   <View
@@ -181,14 +178,9 @@ export const ChapterGuideOverlay: React.FC<ChapterGuideOverlayProps> = ({
                     />
                   </View>
                   <Text style={[styles.guideText, { color: colors.text }]}>
-                    Tapping most of the screen will show/hide navigation
-                    controls
+                    Tap the middle of the page to show or hide them
                   </Text>
                 </View>
-                <Text style={[styles.guideNote, { color: colors.text + '80' }]}>
-                  Great for manga and manhwa reading - tap to toggle controls
-                  when needed
-                </Text>
               </View>
             </View>
           </>
@@ -204,7 +196,7 @@ export const ChapterGuideOverlay: React.FC<ChapterGuideOverlayProps> = ({
               </View>
               <View style={styles.guideContent}>
                 <Text style={[styles.guideTitle, { color: colors.primary }]}>
-                  Safe Scroll Zones
+                  Page edges
                 </Text>
                 <View style={styles.guideRow}>
                   <View
@@ -220,13 +212,10 @@ export const ChapterGuideOverlay: React.FC<ChapterGuideOverlayProps> = ({
                     />
                   </View>
                   <Text style={[styles.guideText, { color: colors.text }]}>
-                    Edge areas (60px) are safe for scrolling in vertical mode,
-                    or turn pages in LTR/RTL page mode
+                    Tap an edge to turn the page. In vertical layout the edges
+                    do nothing, so your thumb can rest there
                   </Text>
                 </View>
-                <Text style={[styles.guideNote, { color: colors.text + '80' }]}>
-                  Perfect for long manga and manhwa chapters
-                </Text>
               </View>
             </View>
           </>
@@ -238,7 +227,7 @@ export const ChapterGuideOverlay: React.FC<ChapterGuideOverlayProps> = ({
             <View style={styles.centerContentWrapper}>
               <View style={styles.guideContent}>
                 <Text style={[styles.guideTitle, { color: colors.primary }]}>
-                  Ready to Read!
+                  Ready to read
                 </Text>
                 <View style={styles.finalStep}>
                   <Ionicons
@@ -251,26 +240,13 @@ export const ChapterGuideOverlay: React.FC<ChapterGuideOverlayProps> = ({
                       styles.guideText,
                       {
                         color: colors.text,
+                        flex: 0, // In a column, flex: 1 leaves it no height
                         textAlign: 'center',
                         marginTop: 16,
                       },
                     ]}
                   >
-                    Enjoy reading your manga and manhwa with these intuitive
-                    controls
-                  </Text>
-                  <Text
-                    style={[
-                      styles.guideNote,
-                      {
-                        color: colors.text + '80',
-                        textAlign: 'center',
-                        marginTop: 8,
-                      },
-                    ]}
-                  >
-                    This guide won&apos;t appear again, but you can reset it in
-                    the Debug menu
+                    Change the layout, image size and dimming in Settings
                   </Text>
                 </View>
               </View>
@@ -325,13 +301,13 @@ export const ChapterGuideOverlay: React.FC<ChapterGuideOverlayProps> = ({
           activeOpacity={0.7}
           testID="guide-next-button"
         >
-          <Text style={styles.nextButtonText}>
+          <Text style={[styles.nextButtonText, { color: colors.onPrimary }]}>
             {currentStep < totalSteps ? 'Next' : 'Finish'}
           </Text>
           <Ionicons
             name="arrow-forward"
             size={16}
-            color="white"
+            color={colors.onPrimary}
             style={styles.nextIcon}
           />
         </TouchableOpacity>
@@ -447,11 +423,6 @@ const styles = StyleSheet.create({
     fontSize: 16,
     flex: 1,
   },
-  guideNote: {
-    fontSize: 14,
-    marginTop: 8,
-    fontStyle: 'italic',
-  },
   finalStep: {
     alignItems: 'center',
     paddingVertical: 20,
@@ -498,7 +469,6 @@ const styles = StyleSheet.create({
     minWidth: 120,
   },
   nextButtonText: {
-    color: 'white',
     fontSize: 16,
     fontWeight: 'bold',
   },

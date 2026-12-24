@@ -1,7 +1,6 @@
 import React from 'react';
-import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 import { Colors } from '@/constants/Colors';
+import StateMessage from '@/components/StateMessage';
 import { useTheme } from '@/hooks/useTheme';
 import { errorLogService } from '@/services/errorLogService';
 
@@ -75,60 +74,16 @@ const DefaultErrorFallback: React.FC<{
 }> = ({ error, resetError }) => {
   const { actualTheme } = useTheme();
   const colors = Colors[actualTheme];
-  const styles = getStyles(colors);
 
   return (
-    <View style={styles.container}>
-      <Ionicons
-        name="alert-circle-outline"
-        size={64}
-        color={colors.notification}
-      />
-      <Text style={styles.title}>Something went wrong</Text>
-      <Text style={styles.message}>
-        {error?.message || 'An unexpected error occurred'}
-      </Text>
-      <TouchableOpacity style={styles.button} onPress={resetError}>
-        <Text style={styles.buttonText}>Try Again</Text>
-      </TouchableOpacity>
-    </View>
+    <StateMessage
+      icon="alert-circle-outline"
+      title="Something went wrong"
+      message={error?.message || 'An unexpected error occurred'}
+      action={{ label: 'Try Again', onPress: resetError }}
+      style={{ flex: 1, backgroundColor: colors.background }}
+    />
   );
 };
-
-const getStyles = (colors: typeof Colors.light) =>
-  StyleSheet.create({
-    container: {
-      flex: 1,
-      justifyContent: 'center',
-      alignItems: 'center',
-      padding: 20,
-      backgroundColor: colors.background,
-    },
-    title: {
-      fontSize: 24,
-      fontWeight: 'bold',
-      color: colors.text,
-      marginTop: 16,
-      marginBottom: 8,
-    },
-    message: {
-      fontSize: 16,
-      color: colors.text,
-      textAlign: 'center',
-      marginBottom: 24,
-      opacity: 0.8,
-    },
-    button: {
-      backgroundColor: colors.primary,
-      paddingHorizontal: 24,
-      paddingVertical: 12,
-      borderRadius: 8,
-    },
-    buttonText: {
-      color: '#FFFFFF',
-      fontSize: 16,
-      fontWeight: 'bold',
-    },
-  });
 
 export default ErrorBoundary;

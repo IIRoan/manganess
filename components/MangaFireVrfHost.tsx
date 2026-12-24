@@ -30,6 +30,8 @@ const MangaFireVrfHost: React.FC = () => {
   const styles = getStyles(colors, insets.top);
   const webViewRef = useRef<WebView>(null);
   const reloadAtRef = useRef<number[]>([]);
+  const rendererGoneRef = useRef(false);
+  const [webViewKey, setWebViewKey] = useState(0);
   const [challengeVisible, setChallengeVisible] = useState(false);
   const readinessScript = useMemo(() => buildVrfScript(), []);
 
@@ -53,6 +55,12 @@ const MangaFireVrfHost: React.FC = () => {
         attempt: recent.length,
         force: !!options?.force,
       });
+      if (rendererGoneRef.current) {
+        // Android: a WebView without its render process cannot be used again.
+        rendererGoneRef.current = false;
+        setWebViewKey((key) => key + 1);
+        return;
+      }
       webViewRef.current?.reload();
     },
     [log]
@@ -152,6 +160,11 @@ const MangaFireVrfHost: React.FC = () => {
     reloadWebView();
   }, [log, reloadWebView]);
 
+  const handleRenderProcessGone = useCallback(() => {
+    rendererGoneRef.current = true;
+    handleProcessGone();
+  }, [handleProcessGone]);
+
   const handleDismissChallenge = useCallback(() => {
     mangaFireVrfBridge.dismissChallenge();
   }, []);
@@ -185,6 +198,7 @@ const MangaFireVrfHost: React.FC = () => {
         </View>
       ) : null}
       <WebView
+        key={webViewKey}
         ref={webViewRef}
         source={{ uri: MANGA_API_URL }}
         injectedJavaScript={readinessScript}
@@ -193,7 +207,7 @@ const MangaFireVrfHost: React.FC = () => {
         onError={handleError}
         onHttpError={handleHttpError}
         onContentProcessDidTerminate={handleProcessGone}
-        onRenderProcessGone={handleProcessGone}
+        onRenderProcessGone={handleRenderProcessGone}
         style={challengeVisible ? styles.challengeWebView : styles.webView}
         originWhitelist={['*']}
         javaScriptEnabled
