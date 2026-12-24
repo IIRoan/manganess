@@ -95,6 +95,11 @@ export async function searchAnilistMangaByName(
     const data = await makeGraphQLRequest(query, variables, accessToken);
     return data.Media || null;
   } catch (error) {
+    // A login revoked on AniList fails every request that carries it. The
+    // search works without; the update then reports the login problem.
+    if (accessToken && /invalid token/i.test(String(error))) {
+      return searchAnilistMangaByName(name);
+    }
     console.error('Error searching AniList:', error);
     return null;
   }

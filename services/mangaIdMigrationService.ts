@@ -7,6 +7,7 @@ import {
 import {
   getMangaData,
   replaceBookmark,
+  resolveLastReadChapter,
   setMangaData,
   removeBookmarkKeyFromIndex,
 } from '@/services/bookmarkService';
@@ -433,18 +434,25 @@ export async function portLegacyMangaToNewId(
     });
   } else if (sourceManga) {
     // The new id can already be in the library: keep that entry, add to it.
+    const readChapters = Array.from(
+      new Set([
+        ...(targetManga?.readChapters ?? []),
+        ...(sourceManga.readChapters ?? []),
+      ])
+    );
+    const lastReadChapter = resolveLastReadChapter(
+      sourceManga.lastReadChapter,
+      targetManga?.lastReadChapter,
+      readChapters
+    );
     await setMangaData({
       ...sourceManga,
       ...targetManga,
       id: normalizedTargetId,
       title: target.title,
       bannerImage: target.bannerImage || sourceManga.bannerImage,
-      readChapters: Array.from(
-        new Set([
-          ...(targetManga?.readChapters ?? []),
-          ...(sourceManga.readChapters ?? []),
-        ])
-      ),
+      readChapters,
+      ...(lastReadChapter ? { lastReadChapter } : {}),
       ...(target.totalChapters !== undefined
         ? { totalChapters: target.totalChapters }
         : {}),

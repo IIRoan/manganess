@@ -1,5 +1,6 @@
-import { render } from '@testing-library/react-native';
+import { fireEvent, render, screen } from '@testing-library/react-native';
 import { BackHandler } from 'react-native';
+import * as Reanimated from 'react-native-reanimated';
 
 import Alert from '../Alert';
 
@@ -48,4 +49,29 @@ it("closes on Android's Back button, and only while it is open", () => {
 
   rerender(sheet(false));
   expect(remove).toHaveBeenCalledTimes(listen.mock.calls.length);
+});
+
+it('runs the action once when tapped again while it closes', () => {
+  const onPress = jest.fn();
+  const sheet = (visible: boolean) => (
+    <Alert
+      visible={visible}
+      title="Title"
+      onClose={jest.fn()}
+      options={[{ text: 'Delete', onPress }]}
+      type="confirm"
+    />
+  );
+  const { rerender } = render(sheet(true));
+  fireEvent.press(screen.getByText('Delete'));
+
+  // The closing animation never ends, so the button stays on screen.
+  const withTiming = jest
+    .spyOn(Reanimated, 'withTiming')
+    .mockImplementation(((value: number) => value) as never);
+  rerender(sheet(false));
+  fireEvent.press(screen.getByText('Delete'));
+  withTiming.mockRestore();
+
+  expect(onPress).toHaveBeenCalledTimes(1);
 });

@@ -112,6 +112,8 @@ const Alert: React.FC<CustomAlertProps> = ({
 
   const handleOptionPress = useCallback(
     (index: number) => {
+      // Still on screen while it animates out: a second tap must not count.
+      if (!visible) return;
       const option = options?.[index];
       if (!option) return;
 
@@ -119,7 +121,7 @@ const Alert: React.FC<CustomAlertProps> = ({
       option.onPress?.();
       onClose();
     },
-    [options, onClose]
+    [visible, options, onClose]
   );
 
   const sheetAnimatedStyle = useAnimatedStyle(() => ({

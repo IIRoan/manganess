@@ -133,7 +133,7 @@ export default function DownloadsScreen() {
     } finally {
       setIsLoading(false);
     }
-  }, [fetchCacheStats]);
+  }, [fetchCacheStats, showToast]);
 
   useFocusEffect(
     useCallback(() => {

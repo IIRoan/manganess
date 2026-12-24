@@ -3,6 +3,7 @@ import {
   setMangaData,
   getMangaData,
   removeBookmarkKeyFromIndex,
+  resolveLastReadChapter,
 } from './bookmarkService';
 import { fetchMangaDetails } from './mangaFireService';
 import {
@@ -582,6 +583,14 @@ export async function migrateToNewStorage(): Promise<{
 
         // An interrupted run, or the new link, may already have an entry.
         const existing = await getMangaData(targetId);
+        const allReadChapters = Array.from(
+          new Set([...(existing?.readChapters ?? []), ...readChapters])
+        );
+        const lastReadChapter = resolveLastReadChapter(
+          existing?.lastReadChapter,
+          readChapters[readChapters.length - 1],
+          allReadChapters
+        );
         await setMangaData({
           ...existing,
           id: targetId,
@@ -589,11 +598,8 @@ export async function migrateToNewStorage(): Promise<{
           bannerImage,
           bookmarkStatus:
             existing?.bookmarkStatus || (bookmarkStatus?.[1] as any) || null,
-          readChapters: Array.from(
-            new Set([...(existing?.readChapters ?? []), ...readChapters])
-          ),
-          lastReadChapter:
-            existing?.lastReadChapter ?? readChapters[readChapters.length - 1],
+          readChapters: allReadChapters,
+          ...(lastReadChapter ? { lastReadChapter } : {}),
           lastUpdated: Date.now(),
         });
 

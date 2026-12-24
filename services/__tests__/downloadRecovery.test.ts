@@ -275,7 +275,7 @@ describe('download recovery', () => {
     const app = await startApp();
     pagesPerChapter = 60;
     fetchPage = async (_chapter, page) => {
-      if (page > 10) throw new Error('response has status 502');
+      if (page > 10) throw new Error('response has status 404');
     };
 
     const result = app.download('1');
@@ -420,6 +420,129 @@ describe('download recovery', () => {
       status: 'idle',
       failedChapters: [],
     });
+  });
+
+  it('does not bring a batch back that was cancelled while offline', async () => {
+    const app = await startApp();
+    fetchPage = async () => {
+      if (!isOnline) throw new Error(OFFLINE_ERROR);
+      await slowPage(100)('', 0);
+    };
+    const updates: string[] = [];
+    app.manager.addProgressListener(`${MANGA}_1`, ({ status }) => {
+      updates.push(status);
+    });
+    app.batches.updateSessionMetadata(MANGA, 'Title', chapters('1', '2'));
+    await app.batches.startBatchDownload(MANGA);
+    await wait(150);
+    await app.setOnline(false);
+    await wait(30_000);
+    expect(updates.pop()).toBe('paused');
+
+    app.batches.cancelBatchDownload(MANGA);
+    await wait(5000);
+    expect(updates.pop()).toBe('cancelled');
+    await app.setOnline(true);
+    await app.setAppState('background');
+    await app.setAppState('active');
+    await wait(30_000);
+
+    expect([...finishedChapters]).toEqual([]);
+    expect([...savedPages.keys()]).toEqual([]);
+  });
+
+  it('does not bring back a chapter that failed before its batch was cancelled', async () => {
+    const app = await startApp();
+    let isBroken = true;
+    fetchPage = async (chapter) => {
+      if (chapter === '1' && isBroken) throw new Error('Network timeout');
+      await slowPage(5000)('', 0);
+    };
+    app.batches.updateSessionMetadata(MANGA, 'Title', chapters('1', '2'));
+    await app.batches.startBatchDownload(MANGA);
+    await wait(20_000);
+    expect(app.batches.getState(MANGA).failedChapters).toHaveLength(1);
+
+    app.batches.cancelBatchDownload(MANGA);
+    await wait(5000);
+    isBroken = false;
+    await app.setAppState('background');
+    await app.setAppState('active');
+    await wait(60_000);
+
+    expect([...finishedChapters]).toEqual([]);
+  });
+
+  it('does not count a cancelled chapter against the next batch', async () => {
+    const app = await startApp();
+    const loadPages = mockLoadPages.getMockImplementation()!;
+    mockLoadPages.mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+      return loadPages();
+    });
+    app.batches.updateSessionMetadata(MANGA, 'Title', chapters('1', '2'));
+    await app.batches.startBatchDownload(MANGA);
+    await wait(500);
+    app.batches.cancelBatchDownload(MANGA);
+    await wait(500);
+
+    await app.batches.startBatchDownload(MANGA);
+    await wait(6000);
+    expect(app.batches.getState(MANGA).failedChapters).toEqual([]);
+    await wait(10_000);
+    expect([...finishedChapters].sort()).toEqual(['1', '2']);
+  });
+
+  it('continues a single chapter once the connection is back', async () => {
+    const app = await startApp();
+    fetchPage = async () => {
+      if (!isOnline) throw new Error(OFFLINE_ERROR);
+      await slowPage(100)('', 0);
+    };
+    void app.download('1');
+    await wait(150);
+    await app.setOnline(false);
+    await wait(30_000);
+    expect([...finishedChapters]).toEqual([]);
+
+    await app.setOnline(true);
+    await wait(10_000);
+    expect([...finishedChapters]).toEqual(['1']);
+  });
+
+  it('waits for a page behind a short server fault instead of leaving it out', async () => {
+    const app = await startApp();
+    let isFaulty = true;
+    fetchPage = async (_chapter, page) => {
+      if (page === 3 && isFaulty) throw new Error('response has status: 502');
+    };
+    void app.download('1');
+    await wait(30_000);
+    expect([...finishedChapters]).toEqual([]);
+
+    isFaulty = false;
+    await app.setAppState('background');
+    await app.setAppState('active');
+    await wait(10_000);
+    expect([...finishedChapters]).toEqual(['1']);
+    expect(savedPages.get('1')?.size).toBe(pagesPerChapter);
+  });
+
+  it('stops when the room left is less than a chapter needs', async () => {
+    const app = await startApp();
+    const { chapterStorageService: disk } = require('../chapterStorageService');
+    disk.getStorageStats.mockImplementation(async () => ({
+      totalSize: 1e9,
+      totalChapters: 5,
+      availableSpace: 6 * 1024 * 1024,
+    }));
+    disk.cleanupOldDownloads = jest.fn(async () => {});
+
+    const result = app.download('1');
+    await wait(30_000);
+
+    expect((await result).success).toBe(false);
+    expect([...finishedChapters]).toEqual([]);
   });
 
   it('keeps a finished chapter when its queued copy is cancelled', async () => {

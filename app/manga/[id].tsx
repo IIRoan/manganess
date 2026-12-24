@@ -379,6 +379,8 @@ export default function MangaDetailScreen() {
   const [error, setError] = useState<string | null>(null);
   const errorRef = useRef(error);
   errorRef.current = error;
+  /** Opened offline without saved details: only downloaded chapters are shown. */
+  const isDownloadsOnlyRef = useRef(false);
   const [loadRetryToken, setLoadRetryToken] = useState(0);
   const headerReady = hasLoadedMangaHeader(mangaDetails);
   const mangaOpenReady =
@@ -1101,6 +1103,7 @@ export default function MangaDetailScreen() {
         setIsLoading(true);
       }
       setError(null);
+      isDownloadsOnlyRef.current = false;
       setManualMigration(null);
       setIsManualMigrationAlertVisible(false);
 
@@ -1206,6 +1209,7 @@ export default function MangaDetailScreen() {
                   chapters: filteredChapters,
                 });
                 setSettledChapterMangaId(mangaId);
+                isDownloadsOnlyRef.current = !cachedDetails;
               }
             },
             phaseTimings
@@ -1343,9 +1347,16 @@ export default function MangaDetailScreen() {
     setLoadRetryToken((token) => token + 1);
   }, []);
 
-  // A failed load recovers by itself once the connection is back.
+  // A failed or partial load recovers by itself once the connection is back.
   useEffect(() => {
-    if (!isOffline && errorRef.current) {
+    if (isOffline) return;
+    if (isDownloadsOnlyRef.current) {
+      // The short list would pass for the whole one.
+      isDownloadsOnlyRef.current = false;
+      setFetchedDetails((current) => current && { ...current, chapters: [] });
+      setSettledChapterMangaId(null);
+      retryLoad();
+    } else if (errorRef.current) {
       retryLoad();
     }
   }, [isOffline, retryLoad]);
@@ -2856,7 +2867,6 @@ export default function MangaDetailScreen() {
     [
       id,
       mangaDetails,
-      readChapters,
       readChapterCount,
       lastReadChapter,
       continueChapter,
@@ -2876,6 +2886,7 @@ export default function MangaDetailScreen() {
       chapterRefreshProgress,
       handleRefreshChapters,
       visibleChapters,
+      listHeaderHeightSV,
     ]
   );
 

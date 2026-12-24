@@ -223,7 +223,7 @@ class DownloadErrorHandler {
     ) {
       try {
         const cleanupResult = await this.performIntelligentCleanup(
-          storageContext.requiredSpace - storageContext.availableSpace
+          storageContext.requiredSpace
         );
 
         if (cleanupResult.success) {

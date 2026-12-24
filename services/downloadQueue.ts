@@ -288,14 +288,11 @@ class DownloadQueueService implements DownloadQueue {
         !(item.mangaId === mangaId && item.chapterNumber === chapterNumber)
     );
 
-    // If it's active, we try to cancel it
+    // The manager also keeps chapters that wait for a connection, and would
+    // continue them by itself.
     const targetId = `${mangaId}_${chapterNumber}`;
-    if (this.state.activeDownloads.has(targetId)) {
-      const downloadManagerService = this.getDownloadManagerService();
-      await downloadManagerService.cancelDownload(targetId);
-      // The cancellation will eventually trigger cleanup, but we can force remove from our map
-      this.state.activeDownloads.delete(targetId);
-    }
+    this.state.activeDownloads.delete(targetId);
+    await this.getDownloadManagerService().cancelDownload(targetId);
 
     const removed = this.state.items.length < initialLength;
     this.scheduleSave();
@@ -360,7 +357,10 @@ class DownloadQueueService implements DownloadQueue {
 
     try {
       const result = await this.executeDownload(item);
-      if (await this.wasInterrupted(result)) {
+      const isInterrupted = await this.wasInterrupted(result);
+      // Cancelled: not a failure, and a new batch may have started since.
+      if (!result.success && !this.state.activeDownloads.has(item.id)) return;
+      if (isInterrupted) {
         // Not the chapter's fault: it goes first once downloads can run again.
         this.state.items.unshift(item);
         return;

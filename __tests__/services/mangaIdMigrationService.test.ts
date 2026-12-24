@@ -23,6 +23,8 @@ jest.mock('@/services/mangaFireApi', () => ({
 jest.mock('@/services/bookmarkService', () => ({
   getMangaData: jest.fn(),
   replaceBookmark: jest.fn(),
+  resolveLastReadChapter: jest.requireActual('@/services/bookmarkService')
+    .resolveLastReadChapter,
   setMangaData: jest.fn(),
 }));
 
@@ -276,6 +278,34 @@ describe('mangaIdMigrationService', () => {
         lastReadChapter: '3',
       });
       expect([...saved.readChapters].sort()).toEqual(['1', '2', '3']);
+    });
+
+    it('keeps the furthest chapter of the two IDs', async () => {
+      const stored: Record<string, object> = {
+        'one-piece': {
+          bookmarkStatus: null,
+          readChapters: ['1', '40'],
+          lastReadChapter: '40',
+        },
+        '703y6': {
+          bookmarkStatus: null,
+          readChapters: ['3'],
+          lastReadChapter: '3',
+        },
+      };
+      (getMangaData as jest.Mock).mockImplementation(
+        async (id: string) => stored[id] ?? null
+      );
+
+      await portLegacyMangaToNewId('one-piece', {
+        newId: '703y6',
+        title: 'One Piece',
+        bannerImage: 'new.jpg',
+      });
+
+      expect(setMangaData).toHaveBeenCalledWith(
+        expect.objectContaining({ lastReadChapter: '40' })
+      );
     });
 
     it('updates last-read manga when the legacy ID was active', async () => {

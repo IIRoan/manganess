@@ -356,6 +356,11 @@ export const saveBookmark = async (
   /** For when `mangaDetails` holds only part of a long chapter list. */
   loadAllChapters?: () => Promise<MangaDetails['chapters']>
 ): Promise<boolean> => {
+  // Offline, a title without saved details lists only its downloads. Those have
+  // no link, and must not be stored as the whole chapter list.
+  const isDownloadsOnly = !!mangaDetails?.chapters?.some(
+    (chapter: { url?: string }) => chapter.url === ''
+  );
   try {
     await updateMangaData(id, (existing) => {
       const headerSnapshot = extractMangaHeader(
@@ -372,7 +377,8 @@ export const saveBookmark = async (
           rating: mangaDetails?.rating ?? '',
           reviewCount: mangaDetails?.reviewCount ?? '',
           totalChapters:
-            mangaDetails?.totalChapters ?? mangaDetails?.chapters?.length,
+            mangaDetails?.totalChapters ??
+            (isDownloadsOnly ? undefined : mangaDetails?.chapters?.length),
           type: mangaDetails?.type,
         },
         id
@@ -413,7 +419,7 @@ export const saveBookmark = async (
     // Cache manga details for offline access when bookmarked. Cards have no
     // chapter list: caching theirs as fresh would hide the real one.
     const hasChapters = mangaDetails?.chapters?.length > 0;
-    if (!hasChapters) {
+    if (!hasChapters || isDownloadsOnly) {
       await offlineCacheService.updateMangaBookmarkStatus(id, true);
     } else {
       await offlineCacheService.cacheMangaDetails(

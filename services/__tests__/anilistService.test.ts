@@ -562,6 +562,25 @@ describe('anilistService', () => {
         expect(results[0]).toContain('1 succeeded');
       });
 
+      it('reports a revoked login instead of "not found"', async () => {
+        (globalThis.fetch as jest.Mock).mockImplementation(
+          async (_url, init) =>
+            init.headers.Authorization
+              ? {
+                  status: 400,
+                  json: async () => ({
+                    errors: [{ message: 'Invalid token' }],
+                  }),
+                }
+              : reply({ Media: { id: 100 } })
+        );
+
+        const results = await syncAllMangaWithAniList();
+
+        expect(results.join()).toContain('Invalid token');
+        expect(results.join()).not.toContain('not found');
+      });
+
       it('waits out the rate limit instead of reporting "not found"', async () => {
         jest.useFakeTimers();
         try {

@@ -275,6 +275,9 @@ beforeEach(async () => {
   mockIsOffline = false;
   mockListRenders = 0;
   mockFocusCallbacks = [];
+  (chapterStorageService.getDownloadedChapters as jest.Mock).mockResolvedValue(
+    []
+  );
   mockFetchDetails.mockImplementation(async () => details());
   mockFetchPage.mockImplementation(async (_id: string, page: number) => ({
     chapters: [],
@@ -713,6 +716,59 @@ describe('manga detail screen', () => {
     ).toEqual(['10', '2', '1']);
     expect(screen.getByText('Test Manga')).toBeTruthy();
   });
+
+  it('shows the whole list once back online after listing only downloads', async () => {
+    (
+      chapterStorageService.getDownloadedChapters as jest.Mock
+    ).mockResolvedValue(['1', '2', '3']);
+    mockFetchDetails.mockImplementation(async (_id, options) => {
+      const page = details({ chapters: chapterRange(100, 41) });
+      options.onChapterPagination({ page: 1, hasMore: true, lastPage: 2 });
+      options.onPartial(page);
+      return page;
+    });
+    mockFetchPage.mockImplementation(async (_id, page) => ({
+      chapters: chapterRange(40, 1),
+      hasMore: false,
+      page,
+    }));
+    mockIsOffline = true;
+    const view = render(<MangaDetailScreen />);
+    await waitFor(() => expect(row(3)).toBeTruthy());
+
+    mockIsOffline = false;
+    view.rerender(<MangaDetailScreen />);
+
+    await waitFor(() => expect(row(100)).toBeTruthy());
+    await waitFor(() => expect(row(20)).toBeTruthy());
+  });
+
+  it.each([
+    ['without saved details', false],
+    ['with saved details', true],
+  ])(
+    'keeps the saved chapter list when a status is changed offline %s',
+    async (_name, hasDetails) => {
+      (
+        chapterStorageService.getDownloadedChapters as jest.Mock
+      ).mockResolvedValue(['1', '2', '3']);
+      await storeProgress();
+      if (hasDetails) {
+        await storeCachedDetails(details({ chapters: chapterRange(100, 1) }));
+      }
+      mockIsOffline = true;
+      render(<MangaDetailScreen />);
+      await waitFor(() => expect(row(3)).toBeTruthy());
+
+      fireEvent.press(screen.getByLabelText(/ookmark/));
+      await act(async () => fireEvent.press(screen.getByText('On Hold')));
+      await settle(50);
+
+      expect((await storedProgress()).bookmarkStatus).toBe('On Hold');
+      const saved = await offlineCacheService.getCachedMangaDetails('m1');
+      expect(saved?.chapters?.length ?? 0).toBe(hasDetails ? 100 : 0);
+    }
+  );
 
   it('does not re-render the screen when a row is swiped open', async () => {
     await storeProgress({ readChapters: ['1'] });

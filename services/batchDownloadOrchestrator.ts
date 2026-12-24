@@ -257,6 +257,10 @@ class BatchDownloadOrchestrator {
       l({ ...session.state, isCancelling: true, message: 'Cancelling...' })
     );
 
+    // Failed chapters left the queue, but are tried again when the app opens.
+    const chapterNumbers = new Set(
+      session.state.failedChapters.map(({ chapter }) => chapter.number)
+    );
     // Remove items from queue
     // We don't know exactly which ones were in *this* batch vs others, but
     // usually we cancel all for this manga.
@@ -265,12 +269,12 @@ class BatchDownloadOrchestrator {
       downloadQueueService.getQueuedItems(),
       downloadQueueService.getActiveDownloads(),
     ]).then((items) => {
-      items
-        .flat()
-        .filter((i) => i.mangaId === mangaId)
-        .forEach((i) => {
-          downloadQueueService.removeFromQueue(i.mangaId, i.chapterNumber);
-        });
+      for (const item of items.flat()) {
+        if (item.mangaId === mangaId) chapterNumbers.add(item.chapterNumber);
+      }
+      chapterNumbers.forEach((chapterNumber) => {
+        void downloadQueueService.removeFromQueue(mangaId, chapterNumber);
+      });
     });
 
     this.finalize(session, 'cancelled', 'Batch download cancelled');

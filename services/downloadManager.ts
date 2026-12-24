@@ -26,6 +26,7 @@ import {
   NativeEventSubscription,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import NetInfo from '@react-native-community/netinfo';
 import { loadOnlineChapterImages } from './mangaFireService';
 
 // Download configuration
@@ -88,9 +89,12 @@ interface StoredPausedDownload {
   context: DownloadContext;
 }
 
-/** The source answered, but not with a page. Overload (408/429/503) will pass. */
+/**
+ * The source answered, but not with a page. Overload (408/429/503) and gateway
+ * faults (502/504/52x) will pass.
+ */
 const isPageRefused = (error: Error): boolean =>
-  /status:? (?!408|429|503)[45]\d\d|not an image|file is empty|has no url/i.test(
+  /status:? (?!408|429|50[234]|52\d)[45]\d\d|not an image|file is empty|has no url/i.test(
     error.message
   );
 
@@ -106,6 +110,8 @@ class DownloadManagerService implements DownloadManager {
   private downloadContexts: Map<string, DownloadContext> = new Map();
   private pausedDownloads: Map<string, PausedDownloadInfo> = new Map();
   private appStateSubscription: NativeEventSubscription | null = null;
+  private unsubscribeNetInfo: (() => void) | null = null;
+  private wasOffline = false;
   private pausedRestoreAttempted = false;
 
   private constructor() {}
@@ -126,6 +132,14 @@ class DownloadManagerService implements DownloadManager {
       'change',
       this.handleAppStateChange
     );
+    this.unsubscribeNetInfo = NetInfo.addEventListener(({ isConnected }) => {
+      if (isConnected === false) {
+        this.wasOffline = true;
+      } else if (isConnected && this.wasOffline) {
+        this.wasOffline = false;
+        void this.resumePausedDownloads('error');
+      }
+    });
   }
 
   private handleAppStateChange = (nextAppState: AppStateStatus): void => {
@@ -1796,8 +1810,15 @@ class DownloadManagerService implements DownloadManager {
     }
 
     this.activeDownloads.delete(downloadId);
-    this.pausedDownloads.delete(downloadId);
+    const wasPaused = this.pausedDownloads.delete(downloadId);
     this.downloadContexts.delete(downloadId);
+    if (wasPaused) {
+      // No run is left to report it, and the row would stay paused for good.
+      this.notifyProgressListeners(downloadId, {
+        status: DownloadStatus.CANCELLED,
+        progress: 0,
+      });
+    }
 
     await downloadQueueService.updateDownloadState(
       downloadId,
@@ -2088,6 +2109,8 @@ class DownloadManagerService implements DownloadManager {
       this.appStateSubscription.remove();
       this.appStateSubscription = null;
     }
+    this.unsubscribeNetInfo?.();
+    this.unsubscribeNetInfo = null;
 
     if (isDebugEnabled()) {
       this.log.info('Service', 'Cleanup completed');
