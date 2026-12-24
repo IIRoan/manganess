@@ -16,7 +16,7 @@ export const ChapterItemPlaceholder: React.FC<{
   <View
     style={[
       s.item,
-      { borderBottomColor: colors.border + '30', backgroundColor: colors.card },
+      { borderBottomColor: colors.border, backgroundColor: colors.card },
     ]}
   >
     <View style={[s.numberBlock, { backgroundColor: colors.border + '40' }]} />

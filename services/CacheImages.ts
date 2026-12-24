@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   File as FSFile,
   Directory as FSDirectory,
@@ -34,6 +34,7 @@ const CACHE_METADATA_KEY = 'image_cache_metadata';
 const MAX_CACHE_SIZE = 500 * 1024 * 1024; // 500MB
 const MAX_CACHE_AGE = 30 * 24 * 60 * 60 * 1000; // 30 days
 const SEARCH_CACHE_AGE = 60 * 60 * 1000; // 1 hour for search temp cache
+const TOUCH_INTERVAL = 10 * 60 * 1000; // lastAccessed precision
 const MAX_RETRY_ATTEMPTS = 3;
 const RETRY_DELAY_BASE = 1000; // 1 second base delay
 
@@ -64,7 +65,7 @@ interface CacheStats {
 
 class ImageCache {
   private static instance: ImageCache;
-  private initialized: boolean = false;
+  private initializing: Promise<void> | null = null;
   private metadata: Map<string, CacheMetadata> = new Map();
   private metadataLoaded: boolean = false;
   private downloadQueue: Map<string, Promise<string>> = new Map();
@@ -85,9 +86,11 @@ class ImageCache {
     return ImageCache.instance;
   }
 
-  async initializeCache() {
-    if (this.initialized) return;
+  initializeCache(): Promise<void> {
+    return (this.initializing ??= this.loadCache());
+  }
 
+  private async loadCache() {
     try {
       // Create cache directories
       await this.ensureDirectoryExists(BASE_CACHE_DIR);
@@ -100,9 +103,8 @@ class ImageCache {
 
       // Clean up expired entries
       await this.cleanupExpiredEntries();
-
-      this.initialized = true;
     } catch (error) {
+      this.initializing = null;
       console.error('Failed to initialize cache:', error);
     }
   }
@@ -126,6 +128,12 @@ class ImageCache {
       if (stored) {
         const data = JSON.parse(stored) as Record<string, CacheMetadata>;
         this.metadata = new Map(Object.entries(data));
+        // iOS moves the app folder on every update, so stored paths go stale.
+        for (const [key, entry] of this.metadata) {
+          if (!entry.cachedPath.startsWith(BASE_CACHE_DIR.uri)) {
+            entry.cachedPath = this.getCacheFile(entry.context, key).uri;
+          }
+        }
       }
       this.metadataLoaded = true;
     } catch (error) {
@@ -142,6 +150,14 @@ class ImageCache {
     } catch (error) {
       console.error('Failed to save cache metadata:', error);
     }
+  }
+
+  /** Saving rewrites the whole index, so don't do it for every cover shown. */
+  private touch(entry: CacheMetadata) {
+    const now = Date.now();
+    if (now - entry.lastAccessed < TOUCH_INTERVAL) return;
+    entry.lastAccessed = now;
+    this.scheduleSaveMetadata();
   }
 
   private scheduleSaveMetadata() {
@@ -235,10 +251,19 @@ class ImageCache {
           // Ignore delete errors, might be locked or race condition
         }
       }
-      const output = await FSFile.downloadFileAsync(url, destFile, {
-        headers: MANGA_IMAGE_REQUEST_HEADERS,
-      });
-      return output as FSFile; // Promise rejects on non-2xx status per new API
+      try {
+        const output = await FSFile.downloadFileAsync(url, destFile, {
+          headers: MANGA_IMAGE_REQUEST_HEADERS,
+        });
+        return output as FSFile; // Promise rejects on non-2xx status per new API
+      } catch (error) {
+        // Android writes straight to the destination: a dropped connection
+        // leaves half an image that would pass for a cached one.
+        try {
+          if (destFile.exists) destFile.delete();
+        } catch {}
+        throw error;
+      }
     });
   }
 
@@ -290,11 +315,7 @@ class ImageCache {
       const existingMeta = this.metadata.get(filename);
       const size = typeof info.size === 'number' ? info.size : 0;
       if (existingMeta) {
-        existingMeta.lastAccessed = now;
-        // If stale, mark it as refreshed logically to suppress re-downloads during searches
-        if (now - existingMeta.lastUpdated >= SEARCH_CACHE_AGE) {
-          existingMeta.lastUpdated = now;
-        }
+        this.touch(existingMeta);
       } else {
         this.metadata.set(filename, {
           originalUrl: url,
@@ -305,8 +326,8 @@ class ImageCache {
           fileSize: size,
           urlHash: simpleHash(url),
         });
+        this.scheduleSaveMetadata();
       }
-      this.scheduleSaveMetadata();
       return normalizeUri(file.uri);
     }
 
@@ -356,23 +377,6 @@ class ImageCache {
       this.scheduleSaveMetadata();
       return normalizeUri(output.uri);
     } catch (error: any) {
-      // If the file already exists, treat it as success and update metadata
-      const info = file.info();
-      if (info.exists) {
-        const now = Date.now();
-        const size = typeof info.size === 'number' ? info.size : 0;
-        this.metadata.set(filename, {
-          originalUrl: url,
-          cachedPath: file.uri,
-          lastAccessed: now,
-          lastUpdated: now,
-          context: 'search',
-          fileSize: size,
-          urlHash: simpleHash(url),
-        });
-        this.scheduleSaveMetadata();
-        return normalizeUri(file.uri);
-      }
       console.error('Failed to download search image after retries:', error);
       return url; // Return original URL as fallback
     }
@@ -382,26 +386,24 @@ class ImageCache {
     url: string,
     mangaId: string
   ): Promise<string> {
-    const queueKey = `manga:${mangaId}:${url}`;
+    const queueKey = `manga:${url}`;
     const existingDownload = this.downloadQueue.get(queueKey);
     if (existingDownload) {
       return existingDownload;
     }
 
-    // Check if we have a cached version for this manga
+    // Bookmark preloading caches covers before it is known whose they are
     const existingEntry = Array.from(this.metadata.values()).find(
-      (entry) =>
-        entry.mangaId === mangaId &&
-        entry.context === 'manga' &&
-        entry.originalUrl === url
+      (entry) => entry.context === 'manga' && entry.originalUrl === url
     );
 
     if (existingEntry) {
       const existingFile = new FSFile(existingEntry.cachedPath);
       if (existingFile.exists) {
-        // Update last accessed time
-        existingEntry.lastAccessed = Date.now();
-        this.scheduleSaveMetadata();
+        if (existingEntry.mangaId === 'unknown') {
+          existingEntry.mangaId = mangaId;
+        }
+        this.touch(existingEntry);
         return normalizeUri(existingFile.uri);
       } else {
         // Remove stale metadata
@@ -484,7 +486,7 @@ class ImageCache {
       // Update metadata if it exists
       const existingMeta = this.metadata.get(filename);
       if (existingMeta) {
-        existingMeta.lastAccessed = Date.now();
+        this.touch(existingMeta);
       } else {
         // Create metadata for existing file
         const size = typeof info.size === 'number' ? info.size : 0;
@@ -500,8 +502,8 @@ class ImageCache {
           fileSize: size,
           urlHash: simpleHash(url),
         });
+        this.scheduleSaveMetadata();
       }
-      this.scheduleSaveMetadata();
       return normalizeUri(file.uri);
     }
 
@@ -551,54 +553,7 @@ class ImageCache {
     currentUrl: string
   ): Promise<string> {
     await this.initializeCache();
-
-    // Find existing cache entry for this manga
-    const existingEntry = Array.from(this.metadata.values()).find(
-      (entry) => entry.mangaId === mangaId && entry.context === 'manga'
-    );
-
-    if (existingEntry) {
-      // Check if URL has changed
-      if (existingEntry.originalUrl !== currentUrl) {
-        if (isDebugEnabled())
-          console.log(`Image URL changed for manga ${mangaId}, updating cache`);
-
-        // Remove old cached file
-        try {
-          const file = new FSFile(existingEntry.cachedPath);
-          if (file.exists) {
-            file.delete();
-          }
-        } catch (error) {
-          console.error('Error removing old cached file:', error);
-        }
-
-        // Remove old metadata entry
-        const entryKey = Array.from(this.metadata.entries()).find(
-          ([_, entry]) => entry === existingEntry
-        )?.[0];
-        if (entryKey) {
-          this.metadata.delete(entryKey);
-        }
-
-        // Cache new image
-        return this.getMangaImagePath(currentUrl, mangaId);
-      } else {
-        // URL hasn't changed, return existing cached path
-        const existingFile = new FSFile(existingEntry.cachedPath);
-        if (existingFile.exists) {
-          existingEntry.lastAccessed = Date.now();
-          this.scheduleSaveMetadata();
-          return normalizeUri(existingFile.uri);
-        } else {
-          // File doesn't exist, re-download
-          return this.getMangaImagePath(currentUrl, mangaId);
-        }
-      }
-    } else {
-      // No existing entry, cache new image
-      return this.getMangaImagePath(currentUrl, mangaId);
-    }
+    return this.getMangaImagePath(currentUrl, mangaId);
   }
 
   async getCachedMangaImagePath(
@@ -607,9 +562,13 @@ class ImageCache {
   ): Promise<string | null> {
     await this.initializeCache();
 
-    const existingEntry = Array.from(this.metadata.values()).find(
-      (entry) => entry.mangaId === mangaId && entry.context === 'manga'
+    const covers = Array.from(this.metadata.values()).filter(
+      (entry) =>
+        entry.context === 'manga' &&
+        (entry.mangaId === mangaId || entry.originalUrl === currentUrl)
     );
+    const existingEntry =
+      covers.find((entry) => entry.originalUrl === currentUrl) ?? covers[0];
 
     if (!existingEntry) {
       return null;
@@ -617,8 +576,7 @@ class ImageCache {
 
     const file = new FSFile(existingEntry.cachedPath);
     if (file.exists) {
-      existingEntry.lastAccessed = Date.now();
-      this.scheduleSaveMetadata();
+      this.touch(existingEntry);
       return normalizeUri(file.uri);
     }
 
@@ -664,8 +622,7 @@ class ImageCache {
     if (entry) {
       const file = new FSFile(entry.cachedPath);
       if (file.exists) {
-        entry.lastAccessed = Date.now();
-        this.scheduleSaveMetadata();
+        this.touch(entry);
         return normalizeUri(file.uri);
       } else {
         // Remove stale metadata
@@ -937,12 +894,25 @@ class ImageCache {
   }
 
   private async manageCacheSize(): Promise<void> {
-    const stats = await this.getCacheStats();
+    // Covers missing from the index would never be shown, counted or removed.
+    // A cover that is still downloading is not in the index yet either.
+    if (this.downloadQueue.size === 0) {
+      const nameOf = (uri: string) => uri.split('/').pop();
+      const known = new Set(
+        Array.from(this.metadata.values(), (entry) => nameOf(entry.cachedPath))
+      );
+      for (const file of MANGA_CACHE_DIR.list()) {
+        if (!known.has(nameOf(file.uri))) file.delete();
+      }
+    }
 
-    if (stats.totalSize > MAX_CACHE_SIZE) {
+    let totalSize = 0;
+    for (const entry of this.metadata.values()) totalSize += entry.fileSize;
+
+    if (totalSize > MAX_CACHE_SIZE) {
       if (isDebugEnabled())
         console.log(
-          `Cache size (${Math.round(stats.totalSize / 1024 / 1024)}MB) exceeds limit, cleaning up...`
+          `Cache size (${Math.round(totalSize / 1024 / 1024)}MB) exceeds limit, cleaning up...`
         );
 
       // Get all entries sorted by last accessed (oldest first)
@@ -955,7 +925,7 @@ class ImageCache {
         .sort(([_, a], [__, b]) => a.lastAccessed - b.lastAccessed);
 
       let cleanedSize = 0;
-      const targetCleanup = stats.totalSize - MAX_CACHE_SIZE * 0.8; // Clean to 80% of max
+      const targetCleanup = totalSize - MAX_CACHE_SIZE * 0.8; // Clean to 80% of max
 
       for (const [key, entry] of sortedEntries) {
         if (cleanedSize >= targetCleanup) break;
@@ -983,12 +953,19 @@ class ImageCache {
 
 export const imageCache = ImageCache.getInstance();
 
+/** Lists recycle cards: a path only counts for the url it was looked up for. */
+function useCoverPath(url: string) {
+  const [cover, setCover] = useState({ url, path: url });
+  const setPath = useCallback((path: string) => setCover({ url, path }), [url]);
+  return [cover.url === url ? cover.path : url, setPath] as const;
+}
+
 export function useImageCache(
   url: string,
   context: CacheContext = 'search',
   mangaId?: string
 ): string {
-  const [cachedPath, setCachedPath] = useState<string>(url);
+  const [cachedPath, setCachedPath] = useCoverPath(url);
 
   useEffect(() => {
     let isMounted = true;
@@ -1014,7 +991,7 @@ export function useImageCache(
     return () => {
       isMounted = false;
     };
-  }, [url, context, mangaId]);
+  }, [url, context, mangaId, setCachedPath]);
 
   return cachedPath;
 }
@@ -1029,7 +1006,7 @@ export function useMangaImageCache(
   url: string,
   options?: MangaImageCacheOptions
 ): string {
-  const [cachedPath, setCachedPath] = useState<string>(url);
+  const [cachedPath, setCachedPath] = useCoverPath(url);
   const shouldValidate = options?.enabled ?? true;
 
   useEffect(() => {
@@ -1066,7 +1043,7 @@ export function useMangaImageCache(
     return () => {
       isMounted = false;
     };
-  }, [url, mangaId, shouldValidate]);
+  }, [url, mangaId, shouldValidate, setCachedPath]);
 
   return cachedPath;
 }

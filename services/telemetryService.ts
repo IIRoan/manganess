@@ -191,8 +191,16 @@ function enqueue(event: TelemetryEvent): void {
   }
 }
 
+/** Addresses name the manga and chapter someone was reading. */
+const withoutUrls = (text: string) => text.replace(/https?:\/\/\S+/g, '[url]');
+
 export function reportErrorEvent(event: Omit<TelemetryEvent, 'kind'>): void {
-  enqueue({ ...event, kind: 'error' });
+  enqueue({
+    ...event,
+    ...(event.message ? { message: withoutUrls(event.message) } : {}),
+    ...(event.stack ? { stack: withoutUrls(event.stack) } : {}),
+    kind: 'error',
+  });
 }
 
 export function reportMetric(event: Omit<TelemetryEvent, 'kind'>): void {

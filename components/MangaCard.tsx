@@ -86,15 +86,17 @@ const MangaCard: React.FC<EnhancedMangaCardProps> = ({
     setBookmarkStatus(match?.bookmarkStatus || null);
   }, [bookmarks, mangaId]);
 
-  // Use appropriate caching strategy based on context
-  const searchCachedPath = useImageCache(imageUrl, context, mangaId);
-  const mangaCachedPath = useMangaImageCache(mangaId || '', imageUrl, {
+  // One hook per context: each of them downloads its own copy of the cover.
+  const validatedId = context === 'manga' ? mangaId || '' : '';
+  const searchCachedPath = useImageCache(
+    validatedId ? '' : imageUrl,
+    context,
+    mangaId
+  );
+  const mangaCachedPath = useMangaImageCache(validatedId, imageUrl, {
     enabled: !isOffline,
   });
-
-  // Choose the right cached path based on context
-  const cachedImagePath =
-    context === 'manga' && mangaId ? mangaCachedPath : searchCachedPath;
+  const cachedImagePath = validatedId ? mangaCachedPath : searchCachedPath;
 
   const getImageSource = () => {
     const uri = (() => {
@@ -152,131 +154,115 @@ const MangaCard: React.FC<EnhancedMangaCardProps> = ({
 
     haptics.onLongPress();
 
-    try {
-      const mangaData = await getMangaData(mangaId);
-      setBookmarkStatus(mangaData?.bookmarkStatus || null);
-      setShowBookmarkPopup(true);
-    } catch (error) {
-      console.error('Error fetching manga data for long press:', error);
-    }
+    const mangaData = await getMangaData(mangaId);
+    setBookmarkStatus(mangaData?.bookmarkStatus || null);
+    setShowBookmarkPopup(true);
   };
 
+  // The bookmark functions never reject. Keep try/catch out of here: with it,
+  // React Compiler skips this card, which every list renders.
   const handleSaveBookmark = async (status: BookmarkStatus) => {
     if (!mangaId) return;
 
     const previousStatus = bookmarkStatus;
 
-    try {
-      // Update local state immediately for instant feedback
-      setBookmarkStatus(status);
-      setShowBookmarkPopup(false);
+    // Update local state immediately for instant feedback
+    setBookmarkStatus(status);
+    setShowBookmarkPopup(false);
 
-      const mangaData = await getMangaData(mangaId);
-      const mockMangaDetails = {
-        title: title,
-        bannerImage: imageUrl,
-        chapters: [],
-      };
+    const mangaData = await getMangaData(mangaId);
+    const mockMangaDetails = {
+      title: title,
+      bannerImage: imageUrl,
+      chapters: [],
+    };
 
-      await saveBookmark(
-        mangaId,
-        status,
-        mockMangaDetails,
-        mangaData?.readChapters || [],
-        (newStatus) => setBookmarkStatus(newStatus as BookmarkStatus | null),
-        () => {},
-        () => {}
-      );
+    const isSaved = await saveBookmark(
+      mangaId,
+      status,
+      mockMangaDetails,
+      mangaData?.readChapters || [],
+      (newStatus) => setBookmarkStatus(newStatus as BookmarkStatus | null),
+      () => {},
+      () => {}
+    );
+    if (!isSaved) {
+      // saveBookmark has already told the user.
+      setBookmarkStatus(previousStatus);
+      return;
+    }
 
-      const saved = await getMangaData(mangaId);
-      await addBookmark({
-        ...(saved ?? {
-          id: mangaId,
-          title,
-          bannerImage: imageUrl,
-          readChapters: mangaData?.readChapters || [],
-          lastUpdated: Date.now(),
-        }),
+    const saved = await getMangaData(mangaId);
+    await addBookmark({
+      ...(saved ?? {
         id: mangaId,
-        bookmarkStatus: status,
-      });
+        title,
+        bannerImage: imageUrl,
+        readChapters: mangaData?.readChapters || [],
+        lastUpdated: Date.now(),
+      }),
+      id: mangaId,
+      bookmarkStatus: status,
+    });
 
-      // Show success toast
-      const statusIcons: Record<
-        BookmarkStatus,
-        | 'book-outline'
-        | 'book'
-        | 'pause-circle-outline'
-        | 'checkmark-circle-outline'
-      > = {
-        'To Read': 'book-outline',
-        Reading: 'book',
-        'On Hold': 'pause-circle-outline',
-        Read: 'checkmark-circle-outline',
-      };
-      const shortTitle =
-        title.length > 20 ? title.substring(0, 20) + '…' : title;
-      showToast({
-        message: previousStatus
-          ? `${shortTitle} → ${status}`
-          : `${shortTitle} added to ${status}`,
-        icon: statusIcons[status],
-        type: 'success',
-      });
+    // Show success toast
+    const statusIcons: Record<
+      BookmarkStatus,
+      | 'book-outline'
+      | 'book'
+      | 'pause-circle-outline'
+      | 'checkmark-circle-outline'
+    > = {
+      'To Read': 'book-outline',
+      Reading: 'book',
+      'On Hold': 'pause-circle-outline',
+      Read: 'checkmark-circle-outline',
+    };
+    const shortTitle = title.length > 20 ? title.substring(0, 20) + '…' : title;
+    showToast({
+      message: previousStatus
+        ? `${shortTitle} → ${status}`
+        : `${shortTitle} added to ${status}`,
+      icon: statusIcons[status],
+      type: 'success',
+    });
 
-      // Notify parent component about bookmark change
-      if (onBookmarkChange) {
-        onBookmarkChange(mangaId, status);
-      }
-    } catch (error) {
-      console.error('Error saving bookmark:', error);
-      // Revert local state if there was an error
-      const mangaData = await getMangaData(mangaId);
-      setBookmarkStatus(mangaData?.bookmarkStatus || null);
-      showToast({
-        message: 'Failed to update bookmark',
-        type: 'error',
-      });
+    // Notify parent component about bookmark change
+    if (onBookmarkChange) {
+      onBookmarkChange(mangaId, status);
     }
   };
 
   const handleRemoveBookmark = async () => {
     if (!mangaId) return;
 
-    try {
-      // Update local state immediately for instant feedback
-      setBookmarkStatus(null);
-      setShowBookmarkPopup(false);
+    // Update local state immediately for instant feedback
+    setBookmarkStatus(null);
+    setShowBookmarkPopup(false);
 
-      await removeBookmark(
-        mangaId,
-        (newStatus) => setBookmarkStatus(newStatus as BookmarkStatus | null),
-        () => {}
-      );
-      await removeBookmarkFromList(mangaId);
+    const isRemoved = await removeBookmark(
+      mangaId,
+      (newStatus) => setBookmarkStatus(newStatus as BookmarkStatus | null),
+      () => {}
+    );
+    if (!isRemoved) {
+      setBookmarkStatus(bookmarkStatus);
+      showToast({ message: 'Failed to remove bookmark', type: 'error' });
+      return;
+    }
+    await removeBookmarkFromList(mangaId);
 
-      // Show success toast
-      const shortTitle =
-        title.length > 20 ? title.substring(0, 20) + '…' : title;
-      showToast({
-        message: `${shortTitle} removed from bookmarks`,
-        icon: 'trash-outline',
-        type: 'info',
-      });
+    // Show success toast
+    const shortTitle = title.length > 20 ? title.substring(0, 20) + '…' : title;
+    showToast({
+      message: `${shortTitle} removed from bookmarks`,
+      icon: 'trash-outline',
+      type: 'info',
+    });
 
-      // Notify parent component about bookmark change
-      if (onBookmarkChange) {
-        onBookmarkChange(mangaId, null);
-      }
-    } catch (error) {
-      console.error('Error removing bookmark:', error);
-      // Revert local state if there was an error
-      const mangaData = await getMangaData(mangaId);
-      setBookmarkStatus(mangaData?.bookmarkStatus || null);
-      showToast({
-        message: 'Failed to remove bookmark',
-        type: 'error',
-      });
+    // Notify parent component about bookmark change
+    if (onBookmarkChange) {
+      onBookmarkChange(mangaId, null);
     }
   };
 

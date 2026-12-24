@@ -161,7 +161,7 @@ export default function getStyles(colorScheme: ColorScheme) {
     chapterListCloseButtonText: {
       fontSize: 16,
       fontWeight: '600',
-      color: colors.card,
+      color: colors.onPrimary,
     },
     container: {
       flex: 1,
@@ -243,7 +243,7 @@ export default function getStyles(colorScheme: ColorScheme) {
       backgroundColor: colors.primary,
     },
     chapterRetryButtonText: {
-      color: '#FFFFFF',
+      color: colors.onPrimary,
       fontSize: 16,
       fontWeight: '600',
     },
@@ -315,7 +315,7 @@ export default function getStyles(colorScheme: ColorScheme) {
       paddingHorizontal: 14,
     },
     failedPagesRetryText: {
-      color: '#FFFFFF',
+      color: colors.onPrimary,
       fontSize: 14,
       fontWeight: '600',
     },

@@ -13,6 +13,7 @@ jest.mock('../downloadQueue', () => ({
     addToQueue: jest.fn().mockResolvedValue(undefined),
     removeFromQueue: jest.fn().mockResolvedValue(true),
     getQueuedItems: jest.fn().mockResolvedValue([]),
+    getActiveDownloads: jest.fn().mockResolvedValue([]),
   },
 }));
 
@@ -274,6 +275,42 @@ describe('batchDownloadOrchestrator', () => {
       batchDownloadOrchestrator.retryFailedChapters('manga-retry');
 
       expect(mockDownloadQueue.addToQueue).toHaveBeenCalledTimes(2);
+    });
+
+    it('counts only the retried chapters', async () => {
+      const mangaId = 'manga-retry-count';
+      const finish = (
+        type: 'download_completed' | 'download_failed',
+        chapterNumber: string
+      ) =>
+        batchDownloadOrchestrator.handleDownloadEvent({
+          type,
+          mangaId,
+          chapterNumber,
+        });
+      batchDownloadOrchestrator.updateSessionMetadata(
+        mangaId,
+        mockMangaTitle,
+        mockChapters
+      );
+      await batchDownloadOrchestrator.startBatchDownload(mangaId);
+      finish('download_completed', '1');
+      finish('download_failed', '2');
+      finish('download_failed', '3');
+
+      batchDownloadOrchestrator.retryFailedChapters(mangaId);
+      finish('download_completed', '2');
+      expect(batchDownloadOrchestrator.getState(mangaId)).toMatchObject({
+        status: 'downloading',
+        processedChapters: 1,
+        totalChapters: 2,
+        progress: 50,
+      });
+
+      finish('download_completed', '3');
+      expect(batchDownloadOrchestrator.getState(mangaId).status).toBe(
+        'completed'
+      );
     });
 
     it('does nothing if no failed chapters', () => {

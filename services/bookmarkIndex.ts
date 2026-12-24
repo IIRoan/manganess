@@ -1,6 +1,17 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const BOOKMARK_KEYS_KEY = 'bookmarkKeys';
+
+/** AniList mappings and migration bookkeeping share the `manga_` prefix. */
+export function mangaIdFromRecordKey(key: string): string | null {
+  return key.startsWith('manga_') &&
+    !key.startsWith('manga_mapping_') &&
+    !key.endsWith('_read_chapters') &&
+    key !== 'manga_id_migration_attempts'
+    ? key.slice('manga_'.length)
+    : null;
+}
+
 let writeChain: Promise<unknown> = Promise.resolve();
 
 /** The index is shared by every manga, so its writes need one shared queue. */

@@ -174,6 +174,42 @@ describe('MangaFire bounded adapter recovery', () => {
     expect(h.reload).not.toHaveBeenCalled();
   });
 
+  it('repeats requests that were lost when the WebView process died', async () => {
+    const h = host();
+    const fetch = bridge.fetchJson('/titles');
+    await flush();
+    expect(h.scripts).toHaveLength(1);
+
+    bridge.reportHostEvent({ type: 'terminated' });
+    await flush();
+    h.loaded();
+    await flush();
+    expect(h.scripts).toHaveLength(2);
+    h.reply(1, { status: 200, apiVersion: 2, data: valid });
+    await expect(fetch).resolves.toMatchObject({ status: 200 });
+    // The host component reloads a dead process itself.
+    expect(h.reload).not.toHaveBeenCalled();
+  });
+
+  it('checks the site again after a load failure instead of failing forever', async () => {
+    jest.useFakeTimers();
+    const h = host();
+    bridge.reportHostEvent({ type: 'error', description: 'no internet' });
+    await expect(bridge.fetchJson('/titles')).rejects.toThrow('unreachable');
+    expect(h.reload).not.toHaveBeenCalled();
+
+    jest.advanceTimersByTime(15_000);
+    const first = bridge.fetchJson('/titles');
+    const second = bridge.fetchJson('/titles');
+    await flush();
+    expect(h.reload).toHaveBeenCalledTimes(1);
+    h.loaded();
+    await flush();
+    h.reply(0, { status: 200, apiVersion: 2, data: valid });
+    h.reply(1, { status: 200, apiVersion: 2, data: valid });
+    await expect(Promise.all([first, second])).resolves.toHaveLength(2);
+  });
+
   it('settles all callers when the host detaches during a repair', async () => {
     const h = host();
     const fetch = bridge.fetchJson('/titles');

@@ -17,6 +17,14 @@ export function shouldForceRootStatusBarVisible(pathname: string): boolean {
   return !pathname.includes('/chapter/');
 }
 
+/** The manga page starts with a dark cover, in the light theme too. */
+export function needsLightStatusBarIcons(
+  pathname: string,
+  colorScheme: 'light' | 'dark'
+): boolean {
+  return colorScheme === 'dark' || /^\/manga\/[^/]+$/.test(pathname);
+}
+
 /**
  * Root-stack routes sit above the tab navigator.
  * Keep the last tab bar state so Home does not relayout while covered.

@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import {
+  BackHandler,
   View,
   Text,
   Pressable,
@@ -17,10 +18,11 @@ import Animated, {
   interpolate,
   Extrapolation,
 } from 'react-native-reanimated';
-import { Colors, ColorScheme } from '@/constants/Colors';
+import { Colors, ColorScheme, getContrastText } from '@/constants/Colors';
 import { useTheme } from '@/hooks/useTheme';
 import { Ionicons } from '@expo/vector-icons';
 import { CustomAlertProps } from '@/types';
+import { useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 
@@ -93,8 +95,25 @@ const Alert: React.FC<CustomAlertProps> = ({
     onClose();
   }, [onClose]);
 
+  // Not a Modal, so Android's Back would leave the screen with the sheet open.
+  useFocusEffect(
+    useCallback(() => {
+      if (!visible) return;
+      const backHandler = BackHandler.addEventListener(
+        'hardwareBackPress',
+        () => {
+          handleDismiss();
+          return true;
+        }
+      );
+      return () => backHandler.remove();
+    }, [visible, handleDismiss])
+  );
+
   const handleOptionPress = useCallback(
     (index: number) => {
+      // Still on screen while it animates out: a second tap must not count.
+      if (!visible) return;
       const option = options?.[index];
       if (!option) return;
 
@@ -102,7 +121,7 @@ const Alert: React.FC<CustomAlertProps> = ({
       option.onPress?.();
       onClose();
     },
-    [options, onClose]
+    [visible, options, onClose]
   );
 
   const sheetAnimatedStyle = useAnimatedStyle(() => ({
@@ -179,6 +198,7 @@ const Alert: React.FC<CustomAlertProps> = ({
                   index > 0 && styles.optionSpacing,
                   isCancel && styles.cancelButton,
                   isPrimary && styles.primaryButton,
+                  option.destructive && styles.destructiveButton,
                   pressed &&
                     (isPrimary
                       ? styles.primaryButtonPressed
@@ -192,7 +212,7 @@ const Alert: React.FC<CustomAlertProps> = ({
                     <Ionicons
                       name={option.icon}
                       size={18}
-                      color={isPrimary ? colors.card : colors.primary}
+                      color={isPrimary ? colors.onPrimary : colors.primary}
                       style={styles.optionIcon}
                     />
                   ) : null}
@@ -200,6 +220,7 @@ const Alert: React.FC<CustomAlertProps> = ({
                     style={[
                       styles.optionText,
                       isPrimary && styles.primaryButtonText,
+                      option.destructive && styles.destructiveButtonText,
                       isCancel && styles.cancelButtonText,
                     ]}
                     numberOfLines={1}
@@ -296,6 +317,14 @@ const getStyles = (colors: typeof Colors.light) =>
       shadowRadius: 4,
       elevation: 3,
     },
+    destructiveButton: {
+      backgroundColor: colors.error,
+      borderColor: colors.error,
+      shadowColor: colors.error,
+    },
+    destructiveButtonText: {
+      color: getContrastText(colors.error),
+    },
     primaryButtonPressed: {
       opacity: 0.85,
     },
@@ -313,7 +342,7 @@ const getStyles = (colors: typeof Colors.light) =>
       color: colors.text,
     },
     primaryButtonText: {
-      color: colors.card,
+      color: colors.onPrimary,
       fontWeight: '600',
     },
     cancelButton: {

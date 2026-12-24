@@ -4,6 +4,8 @@ const RATE_LIMIT_DELAYS_MS = [5000, 15000, 30000, 45000] as const;
 /** Intermittent WAF/VRF 403s often clear after a short pause + fresh token. */
 const FORBIDDEN_DELAYS_MS = [1500, 3500, 7000] as const;
 const DEFAULT_API_MAX_RETRIES = 3;
+/** Callers show a spinner while a retry waits, so give up on longer waits. */
+const MAX_RETRY_WAIT_MS = 60000;
 
 export const RATE_LIMIT_USING_CACHE_MESSAGE =
   'MangaFire is busy — showing your saved data. Try refreshing in a minute.';
@@ -64,15 +66,15 @@ export function summarizeApiError(error: unknown): {
 }
 
 export function isRateLimitError(error: unknown): boolean {
-  return getHttpStatus(error) === 429 || getErrorMessage(error).includes('429');
+  return getHttpStatus(error) === 429 || /\b429\b/.test(getErrorMessage(error));
 }
 
 export function isForbiddenError(error: unknown): boolean {
-  return getHttpStatus(error) === 403 || getErrorMessage(error).includes('403');
+  return getHttpStatus(error) === 403 || /\b403\b/.test(getErrorMessage(error));
 }
 
 export function isNotFoundError(error: unknown): boolean {
-  return getHttpStatus(error) === 404 || getErrorMessage(error).includes('404');
+  return getHttpStatus(error) === 404 || /\b404\b/.test(getErrorMessage(error));
 }
 
 export function isCloudflareError(error: unknown): boolean {
@@ -194,11 +196,11 @@ export async function withApiRetry<T>(
       }
 
       const effectiveMaxRetries = getEffectiveApiMaxRetries(error, maxRetries);
-      if (attempt >= effectiveMaxRetries) {
+      const delayMs = getApiRetryDelayMs(error, attempt);
+      if (attempt >= effectiveMaxRetries || delayMs > MAX_RETRY_WAIT_MS) {
         throw error;
       }
 
-      const delayMs = getApiRetryDelayMs(error, attempt);
       options.onRetry?.({ attempt, delayMs, error });
       await new Promise((resolve) => setTimeout(resolve, delayMs));
     }

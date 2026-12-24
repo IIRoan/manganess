@@ -21,6 +21,7 @@ export interface Option {
   onPress: () => void;
   icon?: IconName;
   isSelected?: boolean;
+  destructive?: boolean;
 }
 
 export interface AlertOption {

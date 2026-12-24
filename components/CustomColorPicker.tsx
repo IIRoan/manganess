@@ -10,6 +10,7 @@ import {
   SafeAreaView,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { getContrastText } from '@/constants/Colors';
 
 // Expanded color palette to ensure even rows
 const COLORS = [
@@ -103,14 +104,6 @@ const CustomColorPicker: React.FC<CustomColorPickerProps> = ({
     if (visible) setSelectedColor(initialColor);
   }, [visible, initialColor]);
 
-  const getContrastText = (color: string) => {
-    const hex = color.replace('#', '');
-    const r = parseInt(hex.substr(0, 2), 16);
-    const g = parseInt(hex.substr(2, 2), 16);
-    const b = parseInt(hex.substr(4, 2), 16);
-    return (r * 299 + g * 587 + b * 114) / 1000 >= 128 ? '#000' : '#fff';
-  };
-
   const selectedColorName =
     COLORS.flatMap((cat) => cat.items).find(
       (item) => item.color === selectedColor
@@ -135,6 +128,8 @@ const CustomColorPicker: React.FC<CustomColorPickerProps> = ({
             <TouchableOpacity
               style={[styles.closeBtn, { backgroundColor: colors.background }]}
               onPress={onClose}
+              accessibilityRole="button"
+              accessibilityLabel="Close"
             >
               <Ionicons name="close" size={20} color={colors.text} />
             </TouchableOpacity>
@@ -155,6 +150,11 @@ const CustomColorPicker: React.FC<CustomColorPickerProps> = ({
                       style={styles.colorItem}
                       onPress={() => setSelectedColor(colorItem.color)}
                       activeOpacity={0.7}
+                      accessibilityRole="button"
+                      accessibilityLabel={colorItem.name}
+                      accessibilityState={{
+                        selected: selectedColor === colorItem.color,
+                      }}
                     >
                       <View
                         style={[
@@ -167,7 +167,11 @@ const CustomColorPicker: React.FC<CustomColorPickerProps> = ({
                         ]}
                       >
                         {selectedColor === colorItem.color && (
-                          <Ionicons name="checkmark" size={22} color="#fff" />
+                          <Ionicons
+                            name="checkmark"
+                            size={22}
+                            color={getContrastText(colorItem.color)}
+                          />
                         )}
                       </View>
                       <Text
@@ -226,6 +230,7 @@ const CustomColorPicker: React.FC<CustomColorPickerProps> = ({
                 { backgroundColor: colors.background },
               ]}
               onPress={onClose}
+              accessibilityRole="button"
             >
               <Text style={[styles.buttonText, { color: colors.text }]}>
                 Cancel
@@ -237,6 +242,7 @@ const CustomColorPicker: React.FC<CustomColorPickerProps> = ({
                 onColorSelected(selectedColor);
                 onClose();
               }}
+              accessibilityRole="button"
             >
               <Text
                 style={[

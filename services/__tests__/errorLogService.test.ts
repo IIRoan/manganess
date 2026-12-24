@@ -133,6 +133,21 @@ describe('errorLogService', () => {
     expect(text).toContain('/titles/ro8ro');
   });
 
+  it('writes the file once for a burst of errors', async () => {
+    const { File } = require('expo-file-system');
+    const write = jest.spyOn(File.prototype, 'write');
+    for (let i = 0; i < 50; i += 1) {
+      errorLogService.recordFromLogger(
+        'warn',
+        'Network',
+        `Request ${i} failed`
+      );
+    }
+    expect(await errorLogService.getEntries()).toHaveLength(50);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(String(write.mock.calls[0]![0])).toContain('Request 49 failed');
+  });
+
   it('clears the saved file', async () => {
     errorLogService.recordFromLogger('error', 'UI', 'boom');
     await errorLogService.getEntries();

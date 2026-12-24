@@ -6,6 +6,7 @@ import {
   TouchableOpacity,
   ScrollView,
   Dimensions,
+  PixelRatio,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { FlashList } from '@shopify/flash-list';
@@ -17,6 +18,7 @@ import { useTheme } from '@/hooks/useTheme';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { Colors } from '@/constants/Colors';
 import { LinearGradient } from 'expo-linear-gradient';
+import StateMessage from '@/components/StateMessage';
 import MangaCard from '@/components/MangaCard';
 import { buildMangaImageSource } from '@/utils/mangaImageHeaders';
 import {
@@ -82,7 +84,7 @@ export default function HomeScreen() {
     useCloudflareDetection();
   const insets = useSafeAreaInsets();
   const { isOffline } = useOffline();
-  const { getCachedHomeData, cacheHomeData } = useCachedData();
+  const { homeCacheLoaded, getCachedHomeData, cacheHomeData } = useCachedData();
   const { showToast, hideToast } = useToast();
 
   const [mostViewedManga, setMostViewedManga] = useState<MangaItem[]>([]);
@@ -110,6 +112,7 @@ export default function HomeScreen() {
   const providerSlowTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(
     null
   );
+  const isSlowToastVisibleRef = useRef(false);
   const isProviderDownRef = useRef(false);
   isProviderDownRef.current = isProviderDown;
   const showToastRef = useRef(showToast);
@@ -126,7 +129,10 @@ export default function HomeScreen() {
 
   const dismissProviderSlowToast = useCallback(() => {
     clearProviderSlowTimer();
-    hideToastRef.current();
+    if (isSlowToastVisibleRef.current) {
+      isSlowToastVisibleRef.current = false;
+      hideToastRef.current();
+    }
   }, [clearProviderSlowTimer]);
 
   const clearHomeAutoRetry = useCallback(() => {
@@ -172,6 +178,8 @@ export default function HomeScreen() {
 
   const fetchMangaData = useCallback(async () => {
     try {
+      // On a cold start the saved home page is still being read from storage.
+      await homeCacheLoaded;
       setError(null);
       clearProviderSlowTimer();
 
@@ -214,6 +222,7 @@ export default function HomeScreen() {
         if (isProviderDownRef.current) {
           return;
         }
+        isSlowToastVisibleRef.current = true;
         showToastRef.current({
           message: 'Having trouble reaching MangaFire…',
           type: 'warning',
@@ -468,7 +477,11 @@ export default function HomeScreen() {
                     { backgroundColor: themeColors.primary },
                   ]}
                 >
-                  <Text style={styles.rankText}>#{item.rank}</Text>
+                  <Text
+                    style={[styles.rankText, { color: themeColors.onPrimary }]}
+                  >
+                    #{item.rank}
+                  </Text>
                 </View>
               ) : null}
             </View>
@@ -476,7 +489,7 @@ export default function HomeScreen() {
         </TouchableOpacity>
       </View>
     ),
-    [openMangaDetails, themeColors.primary]
+    [openMangaDetails, themeColors.primary, themeColors.onPrimary]
   );
 
   const renderRecentlyReadItem = useCallback(
@@ -502,10 +515,19 @@ export default function HomeScreen() {
           >
             {item.title}
           </Text>
+          <Text
+            style={[
+              styles.recentlyReadChapter,
+              { color: themeColors.secondaryText },
+            ]}
+            numberOfLines={1}
+          >
+            {lastReadChapter}
+          </Text>
         </View>
       );
     },
-    [openMangaDetails, themeColors.text]
+    [openMangaDetails, themeColors.text, themeColors.secondaryText]
   );
 
   const renderNewReleaseGrid = useCallback(() => {
@@ -549,41 +571,23 @@ export default function HomeScreen() {
 
     if (recentlyReadManga.length === 0) {
       return (
-        <View
-          style={[
-            styles.emptyStateContainer,
-            { backgroundColor: themeColors.card + '50' },
-          ]}
-        >
-          <Ionicons
-            name="book-outline"
-            size={40}
-            color={themeColors.text + '70'}
-          />
-          <Text
-            style={[styles.emptyStateText, { color: themeColors.text + '90' }]}
-          >
-            Manga you&apos;re reading will appear here
-          </Text>
-          <TouchableOpacity
-            style={[
-              styles.browseButton,
-              { backgroundColor: themeColors.primary + '20' },
-            ]}
-            onPress={() => router.navigate('/mangasearch')}
-          >
-            <Text
-              style={[styles.browseButtonText, { color: themeColors.primary }]}
-            >
-              Browse Manga
-            </Text>
-          </TouchableOpacity>
-        </View>
+        <StateMessage
+          icon="book-outline"
+          title="Nothing to continue yet"
+          message="Manga you're reading will appear here"
+          action={{
+            label: 'Browse Manga',
+            onPress: () => router.navigate('/mangasearch'),
+          }}
+          style={[styles.emptyState, { backgroundColor: themeColors.card }]}
+        />
       );
     }
 
     return (
-      <View style={{ height: 260 }}>
+      // Room for the cover plus a two-line title and the chapter at the user's
+      // text size.
+      <View style={{ height: 230 + 52 * PixelRatio.getFontScale() }}>
         <FlashList<RecentMangaItem>
           data={recentlyReadManga}
           renderItem={renderRecentlyReadItem}
@@ -638,7 +642,11 @@ export default function HomeScreen() {
               ]}
               onPress={() => featuredManga && openMangaDetails(featuredManga)}
             >
-              <Text style={styles.readNowText}>Read Now</Text>
+              <Text
+                style={[styles.readNowText, { color: themeColors.onPrimary }]}
+              >
+                Read Now
+              </Text>
             </TouchableOpacity>
           </View>
         </LinearGradient>
@@ -649,6 +657,7 @@ export default function HomeScreen() {
     insets.top,
     openMangaDetails,
     themeColors.primary,
+    themeColors.onPrimary,
     scrollY,
   ]);
 
@@ -684,51 +693,22 @@ export default function HomeScreen() {
     );
   }
 
-  // Show offline warning when offline - redirect to saved content
-  if (isOffline) {
+  // Offline without a saved home page: point to the saved manga instead
+  if (isOffline && !hasHomeData) {
     return (
       <View
         style={[styles.container, { backgroundColor: themeColors.background }]}
       >
-        <View
-          style={[
-            styles.offlineHeader,
-            {
-              paddingTop: insets.top + 16,
-              backgroundColor: themeColors.card,
-              borderBottomColor: themeColors.border,
-            },
-          ]}
-        >
-          <View style={styles.offlineHeaderContent}>
-            <Ionicons
-              name="cloud-offline"
-              size={48}
-              color={themeColors.primary}
-            />
-            <Text style={[styles.offlineTitle, { color: themeColors.text }]}>
-              You&apos;re Offline
-            </Text>
-            <Text
-              style={[
-                styles.offlineSubtitle,
-                { color: themeColors.text + '80' },
-              ]}
-            >
-              Connect to internet or view your saved manga
-            </Text>
-            <TouchableOpacity
-              style={[
-                styles.offlineButton,
-                { backgroundColor: themeColors.primary },
-              ]}
-              onPress={() => router.navigate('/bookmarks')}
-            >
-              <Ionicons name="bookmark" size={20} color="#FFFFFF" />
-              <Text style={styles.offlineButtonText}>View Saved Manga</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
+        <StateMessage
+          icon="cloud-offline-outline"
+          title="You're Offline"
+          message="Connect to internet or view your saved manga"
+          action={{
+            label: 'View Saved Manga',
+            onPress: () => router.navigate('/bookmarks'),
+          }}
+          style={styles.fullPage}
+        />
       </View>
     );
   }
@@ -746,29 +726,13 @@ export default function HomeScreen() {
         overScrollMode="never"
       >
         {error || (isProviderDown && !hasHomeData) ? (
-          <View
-            style={[styles.errorContainer, { paddingTop: insets.top + 20 }]}
-          >
-            <Ionicons
-              name="alert-circle-outline"
-              size={48}
-              color={themeColors.notification}
-            />
-            <Text
-              style={[styles.errorText, { color: themeColors.notification }]}
-            >
-              {error || PROVIDER_DOWN_MESSAGE}
-            </Text>
-            <TouchableOpacity
-              style={[
-                styles.retryButton,
-                { backgroundColor: themeColors.primary },
-              ]}
-              onPress={handleProviderRefresh}
-            >
-              <Text style={styles.retryButtonText}>Retry</Text>
-            </TouchableOpacity>
-          </View>
+          <StateMessage
+            icon="cloud-offline-outline"
+            title="Could not load the home page"
+            message={error || PROVIDER_DOWN_MESSAGE}
+            action={{ label: 'Try Again', onPress: handleProviderRefresh }}
+            style={{ paddingTop: insets.top + 120 }}
+          />
         ) : (
           <>
             {isProviderDown && (
@@ -804,7 +768,14 @@ export default function HomeScreen() {
                   accessibilityRole="button"
                   accessibilityLabel="Refresh MangaFire"
                 >
-                  <Text style={styles.retryButtonText}>Refresh</Text>
+                  <Text
+                    style={[
+                      styles.retryButtonText,
+                      { color: themeColors.onPrimary },
+                    ]}
+                  >
+                    Refresh
+                  </Text>
                 </TouchableOpacity>
               </View>
             )}
@@ -876,7 +847,7 @@ export default function HomeScreen() {
                       <Text
                         style={[
                           styles.genresSubtitle,
-                          { color: themeColors.text + '80' },
+                          { color: themeColors.secondaryText },
                         ]}
                       >
                         Discover manga by your favorite categories
@@ -885,7 +856,7 @@ export default function HomeScreen() {
                     <Ionicons
                       name="chevron-forward"
                       size={24}
-                      color={themeColors.text + '60'}
+                      color={themeColors.secondaryText}
                     />
                   </View>
                 </TouchableOpacity>
@@ -901,6 +872,14 @@ export default function HomeScreen() {
           </>
         )}
       </Reanimated.ScrollView>
+      {/* Keeps scrolled content from running through the clock and icons */}
+      <View
+        pointerEvents="none"
+        style={[
+          styles.statusBar,
+          { height: insets.top, backgroundColor: themeColors.background },
+        ]}
+      />
     </View>
   );
 }
@@ -908,6 +887,12 @@ export default function HomeScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+  },
+  statusBar: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
   },
   content: {
     paddingBottom: 100,
@@ -987,12 +972,12 @@ const styles = StyleSheet.create({
     textShadowRadius: 3,
   },
   readNowButton: {
-    paddingHorizontal: 20,
-    paddingVertical: 8,
-    borderRadius: 20,
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+    borderRadius: 22,
   },
   readNowText: {
-    color: '#FFFFFF',
     fontSize: 14,
     fontWeight: 'bold',
   },
@@ -1048,9 +1033,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   rankText: {
-    color: '#FFFFFF',
     fontSize: 12,
     fontWeight: 'bold',
+  },
+  fullPage: {
+    flex: 1,
+  },
+  emptyState: {
+    marginHorizontal: 16,
+    borderRadius: 16,
   },
   newReleaseGrid: {
     flexDirection: 'row',
@@ -1064,11 +1055,6 @@ const styles = StyleSheet.create({
   newReleaseCard: {
     borderRadius: 12,
     overflow: 'hidden',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    elevation: 3,
   },
   card: {
     width: '100%',
@@ -1084,60 +1070,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: 'bold',
   },
-  emptyStateContainer: {
-    marginHorizontal: 16,
-    borderRadius: 16,
-    padding: 24,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  emptyStateText: {
-    fontSize: 16,
-    textAlign: 'center',
-    marginTop: 12,
-    marginBottom: 16,
-  },
-  browseButton: {
-    paddingHorizontal: 20,
-    paddingVertical: 12,
-    borderRadius: 12,
-  },
-  browseButtonText: {
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  loadingContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  loadingIndicator: {
-    marginTop: 20,
-  },
-  loadingText: {
-    marginTop: 16,
-    fontSize: 16,
-  },
-  errorContainer: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 20,
-  },
-  errorText: {
-    fontSize: 16,
-    textAlign: 'center',
-    marginTop: 12,
-    marginBottom: 20,
-  },
-  retryButton: {
-    paddingHorizontal: 20,
-    paddingVertical: 12,
-    borderRadius: 12,
-    elevation: 2,
-  },
   retryButtonText: {
-    color: '#FFFFFF',
     fontSize: 16,
     fontWeight: '600',
   },
@@ -1175,10 +1108,13 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   recentlyReadTitle: {
+    fontSize: 13,
+    fontWeight: '600',
+    marginTop: 8,
+  },
+  recentlyReadChapter: {
     fontSize: 12,
-    fontWeight: 'bold',
-    marginTop: 6,
-    textAlign: 'center',
+    marginTop: 2,
   },
   genresCard: {
     marginHorizontal: 16,
@@ -1214,37 +1150,5 @@ const styles = StyleSheet.create({
   genresSubtitle: {
     fontSize: 14,
     lineHeight: 20,
-  },
-  offlineHeader: {
-    paddingHorizontal: 20,
-    paddingBottom: 20,
-    borderBottomWidth: 1,
-  },
-  offlineHeaderContent: {
-    alignItems: 'center',
-  },
-  offlineTitle: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    marginTop: 12,
-  },
-  offlineSubtitle: {
-    fontSize: 16,
-    marginTop: 4,
-    textAlign: 'center',
-    marginBottom: 24,
-  },
-  offlineButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingVertical: 12,
-    borderRadius: 12,
-    gap: 8,
-  },
-  offlineButtonText: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: '600',
   },
 });

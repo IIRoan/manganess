@@ -8,8 +8,6 @@ import {
   Dimensions,
   TouchableWithoutFeedback,
   useColorScheme,
-  StatusBar,
-  Platform,
 } from 'react-native';
 import { Colors, ColorScheme } from '@/constants/Colors';
 import { useTheme } from '@/hooks/useTheme';
@@ -49,10 +47,6 @@ const BottomPopup: React.FC<BottomPopupProps> = ({
     if (visible) {
       // Show the modal
       gestureTranslateY.value = 0;
-      StatusBar.setBarStyle('light-content');
-      if (Platform.OS === 'android') {
-        StatusBar.setBackgroundColor('rgba(0,0,0,0.05)');
-      }
       translateY.value = withSpring(0, {
         damping: 25,
         stiffness: 200,
@@ -65,10 +59,6 @@ const BottomPopup: React.FC<BottomPopupProps> = ({
       });
     } else {
       // Hide the modal
-      StatusBar.setBarStyle('default');
-      if (Platform.OS === 'android') {
-        StatusBar.setBackgroundColor('transparent');
-      }
       translateY.value = withTiming(screenHeight, {
         duration: 100,
         easing: Easing.in(Easing.ease),
@@ -143,7 +133,12 @@ const BottomPopup: React.FC<BottomPopupProps> = ({
           <Animated.View style={[styles.container, containerAnimatedStyle]}>
             <View style={styles.handle} />
             <View style={styles.header}>
-              <Text testID="bottom-popup-title" style={styles.title}>
+              <Text
+                testID="bottom-popup-title"
+                style={styles.title}
+                numberOfLines={2}
+                accessibilityRole="header"
+              >
                 {title}
               </Text>
             </View>
@@ -153,12 +148,15 @@ const BottomPopup: React.FC<BottomPopupProps> = ({
                   key={index}
                   style={[
                     styles.optionButton,
+                    index === options.length - 1 && styles.lastOption,
                     option.isSelected && styles.selectedOption,
                   ]}
                   onPress={() => {
                     option.onPress();
                     onClose();
                   }}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: !!option.isSelected }}
                 >
                   {option.icon && (
                     <View
@@ -170,7 +168,13 @@ const BottomPopup: React.FC<BottomPopupProps> = ({
                       <Ionicons
                         name={option.icon}
                         size={24}
-                        color={option.isSelected ? '#fff' : colors.primary}
+                        color={
+                          option.isSelected
+                            ? colors.onPrimary
+                            : option.destructive
+                              ? colors.error
+                              : colors.primary
+                        }
                       />
                     </View>
                   )}
@@ -178,6 +182,7 @@ const BottomPopup: React.FC<BottomPopupProps> = ({
                     style={[
                       styles.optionText,
                       option.isSelected && styles.selectedOptionText,
+                      option.destructive && { color: colors.error },
                     ]}
                   >
                     {option.text}
@@ -237,10 +242,12 @@ const getStyles = (colors: typeof Colors.light, insets: { bottom: number }) =>
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
-      marginBottom: 24,
+      marginBottom: 8,
     },
     title: {
-      fontSize: 22,
+      flex: 1,
+      fontSize: 20,
+      lineHeight: 26,
       color: colors.text,
       fontWeight: 'bold',
     },
@@ -253,6 +260,9 @@ const getStyles = (colors: typeof Colors.light, insets: { bottom: number }) =>
       paddingVertical: 16,
       borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: colors.border,
+    },
+    lastOption: {
+      borderBottomWidth: 0,
     },
     selectedOption: {
       backgroundColor: `${colors.primary}10`,

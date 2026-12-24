@@ -14,6 +14,7 @@ import {
 } from '@/types/download';
 import { ChapterStorageService } from '@/types/downloadInterfaces';
 import { isDebugEnabled } from '@/constants/env';
+import { compareChapterNumbers } from '@/utils/chapterOrdering';
 import { logger } from '@/utils/logger';
 import { MANGA_IMAGE_REQUEST_HEADERS } from '@/utils/mangaImageHeaders';
 
@@ -50,6 +51,7 @@ interface DownloadMetadata {
 class ChapterStorage implements ChapterStorageService {
   private static instance: ChapterStorage;
   private initialized: boolean = false;
+  private initializing: Promise<void> | null = null;
   private metadata: DownloadMetadata = {};
   private metadataLoaded: boolean = false;
   private settings: DownloadSettings | null = null;
@@ -73,17 +75,21 @@ class ChapterStorage implements ChapterStorageService {
 
   async initialize(): Promise<void> {
     if (this.initialized) return;
+    this.initializing ??= this.runInitialization().finally(() => {
+      this.initializing = null;
+    });
+    return this.initializing;
+  }
 
+  private async runInitialization(): Promise<void> {
     try {
-      // Set initialized flag immediately to prevent multiple calls
-      this.initialized = true;
-
       // Create base download directory and migrate any legacy cache downloads
       await this.ensureDirectoryExists(BASE_DOWNLOAD_DIR);
       await this.migrateLegacyDownloads();
 
       // Metadata must be ready before download checks; settings/stats can lag.
       await this.loadMetadata();
+      this.initialized = true;
       void Promise.all([this.loadSettings(), this.loadUsageStats()])
         .then(() => {
           this.performStorageCheck().catch((error) => {
@@ -98,7 +104,6 @@ class ChapterStorage implements ChapterStorageService {
           });
         });
     } catch (error) {
-      this.initialized = false; // Reset on error
       this.log.error('Storage', 'Failed to initialize chapter storage', {
         error: error instanceof Error ? error.message : String(error),
       });
@@ -132,21 +137,14 @@ class ChapterStorage implements ChapterStorageService {
             continue;
           }
 
+          // Both exist: legacy chapters the durable copy lacks stay readable via
+          // the getChapterDirectory fallback.
           if (destination.exists) {
-            // Prefer the durable copy; drop the legacy duplicate.
-            source.delete();
             continue;
           }
 
-          // Prefer native move when available; otherwise leave legacy readable
-          // via getChapterDirectory fallback.
-          const movable = source as FSDirectory & {
-            move?: (destination: FSDirectory) => void;
-          };
-          if (typeof movable.move === 'function') {
-            movable.move(destination);
-            migratedCount++;
-          }
+          await source.move(destination);
+          migratedCount++;
         } catch (entryError) {
           this.log.warn('Storage', 'Failed to migrate legacy download entry', {
             entry: entry.name,
@@ -236,19 +234,56 @@ class ChapterStorage implements ChapterStorageService {
   private async loadMetadata(): Promise<void> {
     if (this.metadataLoaded) return;
 
+    let stored: unknown = null;
     try {
-      const stored = await AsyncStorage.getItem(METADATA_KEY);
-      if (stored) {
-        this.metadata = JSON.parse(stored) as DownloadMetadata;
-      }
-      this.metadataLoaded = true;
+      stored = JSON.parse((await AsyncStorage.getItem(METADATA_KEY)) ?? 'null');
     } catch (error) {
       this.log.error('Storage', 'Failed to load download metadata', {
         error: error instanceof Error ? error.message : String(error),
       });
-      this.metadata = {};
-      this.metadataLoaded = true;
     }
+
+    if (stored && typeof stored === 'object') {
+      this.metadata = stored as DownloadMetadata;
+    } else {
+      this.metadata = await this.readMetadataFromDisk();
+      if (Object.keys(this.metadata).length > 0) {
+        await this.saveMetadata();
+      }
+    }
+    this.metadataLoaded = true;
+  }
+
+  /**
+   * Rebuild the index from the metadata file in every finished chapter folder,
+   * so losing the stored index never hides downloads that are still on disk.
+   */
+  private async readMetadataFromDisk(): Promise<DownloadMetadata> {
+    const metadata: DownloadMetadata = {};
+    for (const { name: mangaName } of BASE_DOWNLOAD_DIR.list()) {
+      const mangaDir = new FSDirectory(BASE_DOWNLOAD_DIR, mangaName);
+      if (!mangaName.startsWith('manga_') || !mangaDir.exists) continue;
+
+      const mangaId = mangaName.slice('manga_'.length);
+      for (const { name: chapterName } of mangaDir.list()) {
+        const file = new FSFile(mangaDir, chapterName, 'metadata.json');
+        // Unfinished chapters have pages but no metadata file.
+        if (!chapterName.startsWith('chapter_') || !file.exists) continue;
+
+        try {
+          const chapterNumber = chapterName.slice('chapter_'.length);
+          const chapter = JSON.parse(await file.text()) as ChapterMetadata;
+          (metadata[mangaId] ??= {})[chapterNumber] = chapter;
+        } catch (error) {
+          this.log.warn('Storage', 'Skipped unreadable chapter metadata', {
+            mangaId,
+            chapterName,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+    }
+    return metadata;
   }
 
   private async saveMetadata(): Promise<void> {
@@ -431,7 +466,7 @@ class ChapterStorage implements ChapterStorageService {
   }
 
   private async performIntelligentCleanup(): Promise<void> {
-    if (!this.usageStats || !this.settings) return;
+    if (!this.usageStats || !this.settings?.autoCleanupEnabled) return;
 
     try {
       const maxSize = this.settings.maxStorageSize;
@@ -514,6 +549,8 @@ class ChapterStorage implements ChapterStorageService {
   }
 
   private async performAggressiveCleanup(): Promise<void> {
+    if (!this.settings?.autoCleanupEnabled) return;
+
     try {
       const currentStats = await this.getStorageStats();
       const requiredSpace = MIN_FREE_SPACE;
@@ -680,35 +717,56 @@ class ChapterStorage implements ChapterStorageService {
       : 0;
   }
 
+  /** Servers answer blocked requests with an HTML or JSON body and status 200. */
+  private isTextResponse(file: FSFile): boolean {
+    try {
+      const handle = file.open();
+      try {
+        const start = String.fromCharCode(...handle.readBytes(16));
+        return /^[\s\u00ef\u00bb\u00bf]*[<{]/.test(start);
+      } finally {
+        handle.close();
+      }
+    } catch {
+      return false; // Unreadable header: keep the page rather than lose it.
+    }
+  }
+
   private async downloadImageFile(
     url: string,
-    imageFile: FSFile
-  ): Promise<FSFile> {
-    if (imageFile.exists) {
-      try {
-        imageFile.delete();
-      } catch {
-        // Destination might be locked; downloadFileAsync may still overwrite.
+    chapterDir: FSDirectory,
+    imageFile: FSFile,
+    signal?: AbortSignal
+  ): Promise<number> {
+    // Android streams straight into the destination and leaves the cut-off file
+    // behind on failure, so a page only gets its final name once it is complete.
+    const partFile = new FSFile(chapterDir, `${imageFile.name}.part`);
+
+    try {
+      if (partFile.exists) partFile.delete();
+      await FSFile.downloadFileAsync(url, partFile, {
+        headers: { ...MANGA_IMAGE_REQUEST_HEADERS },
+        ...(signal ? { signal } : {}),
+      });
+
+      const fileSize = this.getExistingImageSize(partFile);
+      if (fileSize <= 0) {
+        throw new Error('Downloaded image file is empty');
       }
-    }
-
-    const downloadedFile = (await FSFile.downloadFileAsync(url, imageFile, {
-      headers: { ...MANGA_IMAGE_REQUEST_HEADERS },
-    })) as FSFile;
-
-    const fileSize = this.getExistingImageSize(downloadedFile);
-    if (fileSize <= 0) {
-      try {
-        if (downloadedFile.exists) {
-          downloadedFile.delete();
-        }
-      } catch {
-        // Best-effort cleanup of empty/corrupt downloads.
+      if (this.isTextResponse(partFile)) {
+        throw new Error('Downloaded file is not an image');
       }
-      throw new Error('Downloaded image file is empty');
-    }
 
-    return downloadedFile;
+      await partFile.move(imageFile, { overwrite: true });
+      return fileSize;
+    } catch (error) {
+      try {
+        if (partFile.exists) partFile.delete();
+      } catch {
+        // The next attempt clears it.
+      }
+      throw error;
+    }
   }
 
   /**
@@ -755,11 +813,12 @@ class ChapterStorage implements ChapterStorageService {
       }
     }
 
-    const downloadedFile = await this.downloadImageFile(
+    const fileSize = await this.downloadImageFile(
       image.originalUrl,
-      imageFile
+      chapterDir,
+      imageFile,
+      signal
     );
-    const fileSize = this.getExistingImageSize(downloadedFile);
 
     if (signal?.aborted) {
       throw new Error('Download cancelled');
@@ -767,7 +826,7 @@ class ChapterStorage implements ChapterStorageService {
 
     return {
       ...image,
-      localPath: downloadedFile.uri,
+      localPath: imageFile.uri,
       fileSize,
       downloadStatus: ImageDownloadStatus.COMPLETED,
     };
@@ -820,16 +879,16 @@ class ChapterStorage implements ChapterStorageService {
             throw new Error(`Image ${image.pageNumber} has no URL`);
           }
 
-          const downloadedFile = await this.downloadImageFile(
+          const fileSize = await this.downloadImageFile(
             image.originalUrl,
+            chapterDir,
             imageFile
           );
-          const fileSize = this.getExistingImageSize(downloadedFile);
 
           totalSize += fileSize;
           savedImages.push({
             ...image,
-            localPath: downloadedFile.uri,
+            localPath: imageFile.uri,
             fileSize,
             downloadStatus: ImageDownloadStatus.COMPLETED,
           });
@@ -897,18 +956,13 @@ class ChapterStorage implements ChapterStorageService {
 
       const metadataFile = new FSFile(chapterDir, 'metadata.json');
 
+      // Without this file the chapter cannot be opened, so a failed write (disk
+      // full) must fail the save.
       try {
-        await metadataFile.write(JSON.stringify(chapterMetadata, null, 2));
-      } catch (metadataError) {
-        this.log.error('Storage', 'Failed to save chapter metadata', {
-          mangaId,
-          chapterNumber,
-          error:
-            metadataError instanceof Error
-              ? metadataError.message
-              : String(metadataError),
-        });
-        // Continue anyway - the images are saved even if metadata fails
+        metadataFile.write(JSON.stringify(chapterMetadata, null, 2));
+      } catch (writeError) {
+        if (metadataFile.exists) metadataFile.delete();
+        throw writeError;
       }
 
       // Update in-memory metadata
@@ -923,7 +977,8 @@ class ChapterStorage implements ChapterStorageService {
         this.usageStats.totalSizeDownloadedEver += totalSize;
       }
 
-      this.scheduleSaveMetadata();
+      // Not debounced: closing the app now must not lose a finished chapter.
+      await this.saveMetadata();
       this.scheduleSaveUsageStats();
 
       // Check if we need cleanup after this download
@@ -956,55 +1011,34 @@ class ChapterStorage implements ChapterStorageService {
         return null;
       }
 
-      // Prefer in-memory metadata to build URIs without listing every page.
-      const meta = this.metadata[mangaId]?.[chapterNumber];
-      if (meta && meta.totalImages > 0) {
-        const images: ChapterImage[] = [];
-        for (let pageNumber = 1; pageNumber <= meta.totalImages; pageNumber++) {
-          const filename = this.generateImageFilename(pageNumber);
-          const file = new FSFile(chapterDir, filename);
-          images.push({
-            pageNumber,
-            originalUrl: '',
-            localPath: file.uri,
-            downloadStatus: ImageDownloadStatus.COMPLETED,
-          });
-        }
+      // One listing of the folder; the page count alone cannot tell which page
+      // is missing.
+      const savedPages = new Set(
+        chapterDir
+          .list()
+          .map((item) => Number(item.name.match(/^page_(\d+)\.jpg$/)?.[1] ?? 0))
+      );
+      const lastPage = Math.max(0, ...savedPages);
+      if (lastPage === 0) return null;
 
-        this.trackChapterAccess(mangaId, chapterNumber);
-        return images;
-      }
+      this.trackChapterAccess(mangaId, chapterNumber);
 
-      // Fallback: list page files once (legacy / metadata not in memory yet).
-      const images: ChapterImage[] = [];
-      const dirContents = chapterDir.list();
-      const imageFiles = dirContents
-        .filter(
-          (item) => item.name.startsWith('page_') && item.name.endsWith('.jpg')
-        )
-        .sort((a, b) => a.name.localeCompare(b.name));
-
-      for (const fileItem of imageFiles) {
-        const file = new FSFile(chapterDir, fileItem.name);
-        const pageMatch = fileItem.name.match(/page_(\d+)\.jpg/);
-        const pageNumber =
-          pageMatch && pageMatch[1] ? parseInt(pageMatch[1], 10) : 0;
-
-        images.push({
+      // The reader steps through page numbers one by one, so a missing page
+      // keeps its place instead of shifting or ending the chapter.
+      return Array.from({ length: lastPage }, (_, index) => {
+        const pageNumber = index + 1;
+        return {
           pageNumber,
           originalUrl: '',
-          localPath: file.uri,
-          downloadStatus: ImageDownloadStatus.COMPLETED,
-        });
-      }
-
-      images.sort((a, b) => a.pageNumber - b.pageNumber);
-
-      if (images.length > 0) {
-        this.trackChapterAccess(mangaId, chapterNumber);
-      }
-
-      return images.length > 0 ? images : null;
+          localPath: new FSFile(
+            chapterDir,
+            this.generateImageFilename(pageNumber)
+          ).uri,
+          downloadStatus: savedPages.has(pageNumber)
+            ? ImageDownloadStatus.COMPLETED
+            : ImageDownloadStatus.FAILED,
+        };
+      });
     } catch (error) {
       this.log.error('Storage', 'Failed to get chapter images', {
         mangaId,
@@ -1019,19 +1053,13 @@ class ChapterStorage implements ChapterStorageService {
     await this.initialize();
 
     try {
-      const chapterDir = this.getChapterDirectory(mangaId, chapterNumber);
+      const chapterDirs = [
+        this.getMangaDirectory(mangaId),
+        this.getLegacyMangaDirectory(mangaId),
+      ].map((dir) => new FSDirectory(dir, `chapter_${chapterNumber}`));
 
-      if (chapterDir.exists) {
-        // Delete the entire chapter directory
-        chapterDir.delete();
-
-        if (isDebugEnabled()) {
-          this.log.info('Storage', 'Deleted chapter directory', {
-            mangaId,
-            chapterNumber,
-            path: chapterDir.uri,
-          });
-        }
+      for (const chapterDir of chapterDirs) {
+        if (chapterDir.exists) chapterDir.delete();
       }
 
       // Remove from metadata
@@ -1058,11 +1086,11 @@ class ChapterStorage implements ChapterStorageService {
             delete this.usageStats.accessCounts[mangaId];
           }
 
-          // Also try to remove empty manga directory
+          // The folder may still hold a chapter that is downloading right now.
           const mangaDir = this.getMangaDirectory(mangaId);
           if (mangaDir.exists) {
             try {
-              mangaDir.delete();
+              if (mangaDir.list().length === 0) mangaDir.delete();
             } catch (error) {
               // Ignore errors when deleting manga directory
               this.log.warn('Storage', 'Could not delete manga directory', {
@@ -1228,7 +1256,7 @@ class ChapterStorage implements ChapterStorageService {
         const meta = this.metadata[mangaId]?.[chapterNumber];
         return !!meta && meta.totalImages > 0;
       })
-      .sort();
+      .sort(compareChapterNumbers);
   }
 
   async getMangaDownloadSize(mangaId: string): Promise<number> {

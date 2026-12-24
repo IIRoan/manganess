@@ -7,7 +7,6 @@ import {
   useColorScheme,
   ActivityIndicator,
   TouchableOpacity,
-  Alert,
   TextInput,
 } from 'react-native';
 import { Colors, ColorScheme } from '@/constants/Colors';
@@ -19,13 +18,16 @@ import { imageCache } from '@/services/CacheImages';
 import {
   clearAppData,
   exportAppData,
+  assertAppBackup,
   importAppData,
   migrateToNewStorage,
   refreshMangaImages,
 } from '@/services/settingsService';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
+import AlertComponent from '@/components/Alert';
 import BackButton from '@/components/BackButton';
+import StateMessage from '@/components/StateMessage';
 import { File, Paths } from 'expo-file-system';
 import * as DocumentPicker from 'expo-document-picker';
 import * as Sharing from 'expo-sharing';
@@ -33,9 +35,11 @@ import { logger } from '@/utils/logger';
 import { offlineCacheService } from '@/services/offlineCacheService';
 import { useMarkInteractive } from '@/hooks/useMarkInteractive';
 import { navigateToMangaDetails } from '@/utils/mangaOpenNavigation';
+import type { Option } from '@/types';
 
 interface MangaDownloadInfo {
   mangaId: string;
+  title: string;
   chapterCount: number;
   totalSize: number;
   chapters: string[];
@@ -70,6 +74,13 @@ export default function DownloadsScreen() {
   const [isRefreshingImages, setIsRefreshingImages] = useState(false);
   const [isMigrating, setIsMigrating] = useState(false);
   const [offlineCacheStats, setOfflineCacheStats] = useState<any>(null);
+  // The dialog keeps its text while it animates out.
+  const [dialog, setDialog] = useState<{
+    title: string;
+    message: string;
+    options: Option[];
+  }>({ title: '', message: '', options: [] });
+  const [isDialogVisible, setIsDialogVisible] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<'size' | 'chapters' | 'name'>('size');
 
@@ -84,8 +95,6 @@ export default function DownloadsScreen() {
 
   const loadDownloads = useCallback(async () => {
     try {
-      setIsLoading(true);
-
       // Get storage stats
       const stats = await chapterStorageService.getDetailedStorageStats();
       setStorageStats(stats);
@@ -98,9 +107,11 @@ export default function DownloadsScreen() {
       )) {
         const chapters =
           await chapterStorageService.getDownloadedChapters(mangaId);
+        const header = await offlineCacheService.getCachedMangaHeader(mangaId);
 
         mangaList.push({
           mangaId,
+          title: header?.title || mangaId,
           chapterCount: breakdown.chapters,
           totalSize: breakdown.totalSize,
           chapters,
@@ -118,11 +129,11 @@ export default function DownloadsScreen() {
       setOfflineCacheStats(offlineStats);
     } catch (error) {
       logger().error('Storage', 'Error loading downloads', { error });
-      Alert.alert('Error', 'Failed to load downloads');
+      showToast({ message: 'Failed to load downloads', type: 'error' });
     } finally {
       setIsLoading(false);
     }
-  }, [fetchCacheStats]);
+  }, [fetchCacheStats, showToast]);
 
   useFocusEffect(
     useCallback(() => {
@@ -131,98 +142,105 @@ export default function DownloadsScreen() {
     }, [loadDownloads])
   );
 
-  const handleDeleteManga = async (mangaId: string) => {
-    Alert.alert(
-      'Delete All Chapters',
-      `Delete all downloaded chapters for this manga? This cannot be undone.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              setDeletingManga((prev) => new Set(prev).add(mangaId));
-
-              const mangaToDelete = mangaDownloads.find(
-                (m) => m.mangaId === mangaId
-              );
-              const chapterCount = mangaToDelete?.chapterCount || 0;
-
-              if (mangaToDelete) {
-                for (const chapterNumber of mangaToDelete.chapters) {
-                  await chapterStorageService.deleteChapter(
-                    mangaId,
-                    chapterNumber
-                  );
-                }
-              }
-
-              // Reload downloads
-              await loadDownloads();
-
-              if (chapterCount > 0) {
-                showToast({
-                  message: `Deleted ${chapterCount} chapter${chapterCount !== 1 ? 's' : ''}`,
-                  type: 'success',
-                  icon: 'trash-outline',
-                  duration: 2000,
-                });
-              }
-            } catch (error) {
-              logger().error('Storage', 'Error deleting manga', { error });
-              showToast({
-                message: 'Failed to delete chapters',
-                type: 'error',
-              });
-            } finally {
-              setDeletingManga((prev) => {
-                const next = new Set(prev);
-                next.delete(mangaId);
-                return next;
-              });
-            }
-          },
-        },
-      ]
-    );
+  const confirm = ({
+    title,
+    message,
+    action,
+    onConfirm,
+  }: {
+    title: string;
+    message: string;
+    action: string;
+    onConfirm: () => void;
+  }) => {
+    setDialog({
+      title,
+      message,
+      options: [
+        { text: 'Cancel', onPress: () => {} },
+        { text: action, onPress: onConfirm, destructive: true },
+      ],
+    });
+    setIsDialogVisible(true);
   };
 
-  const handleClearAll = async () => {
-    Alert.alert(
-      'Clear All Downloads',
-      `Delete all ${storageStats?.totalChapters || 0} downloaded chapters? This cannot be undone.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete All',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              setIsLoading(true);
-              await chapterStorageService.clearAllDownloads();
-              await loadDownloads();
-              showToast({
-                message: `Cleared all downloads`,
-                type: 'success',
-                icon: 'trash-outline',
-                duration: 2000,
-              });
-            } catch (error) {
-              logger().error('Storage', 'Error clearing all downloads', {
-                error,
-              });
-              showToast({
-                message: 'Failed to clear downloads',
-                type: 'error',
-              });
-            } finally {
-              setIsLoading(false);
+  const handleDeleteManga = (mangaId: string) => {
+    confirm({
+      title: 'Delete All Chapters',
+      message: `Delete all downloaded chapters for this manga? This cannot be undone.`,
+      action: 'Delete',
+      onConfirm: async () => {
+        try {
+          setDeletingManga((prev) => new Set(prev).add(mangaId));
+
+          const mangaToDelete = mangaDownloads.find(
+            (m) => m.mangaId === mangaId
+          );
+          const chapterCount = mangaToDelete?.chapterCount || 0;
+
+          if (mangaToDelete) {
+            for (const chapterNumber of mangaToDelete.chapters) {
+              await chapterStorageService.deleteChapter(mangaId, chapterNumber);
             }
-          },
-        },
-      ]
-    );
+          }
+
+          // Reload downloads
+          await loadDownloads();
+
+          if (chapterCount > 0) {
+            showToast({
+              message: `Deleted ${chapterCount} chapter${chapterCount !== 1 ? 's' : ''}`,
+              type: 'success',
+              icon: 'trash-outline',
+              duration: 2000,
+            });
+          }
+        } catch (error) {
+          logger().error('Storage', 'Error deleting manga', { error });
+          showToast({
+            message: 'Failed to delete chapters',
+            type: 'error',
+          });
+        } finally {
+          setDeletingManga((prev) => {
+            const next = new Set(prev);
+            next.delete(mangaId);
+            return next;
+          });
+        }
+      },
+    });
+  };
+
+  const handleClearAll = () => {
+    confirm({
+      title: 'Clear All Downloads',
+      message: `Delete all ${storageStats?.totalChapters || 0} downloaded chapters? This cannot be undone.`,
+      action: 'Delete All',
+      onConfirm: async () => {
+        try {
+          setIsLoading(true);
+          await chapterStorageService.clearAllDownloads();
+          await loadDownloads();
+          showToast({
+            message: `Cleared all downloads`,
+            type: 'success',
+            icon: 'trash-outline',
+            duration: 2000,
+          });
+        } catch (error) {
+          logger().error('Storage', 'Error clearing all downloads', {
+            error,
+          });
+          showToast({
+            message: 'Failed to clear downloads',
+            type: 'error',
+          });
+        } finally {
+          setIsLoading(false);
+        }
+      },
+    });
   };
 
   const handleClearImageCache = (context?: 'search' | 'manga') => {
@@ -233,46 +251,40 @@ export default function DownloadsScreen() {
           ? 'manga cache'
           : 'all image cache';
 
-    Alert.alert(
-      'Clear Image Cache',
-      `Are you sure you want to clear the ${contextName}? This will free up storage space but images will need to be downloaded again.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Clear',
-          style: 'destructive',
-          onPress: () => {
-            void (async () => {
-              const actionKey = context ?? 'all';
-              try {
-                setActiveCacheAction(actionKey);
-                setIsCacheLoading(true);
-                await imageCache.clearCache(context);
-                await fetchCacheStats();
-                showToast({
-                  message: `${contextName.charAt(0).toUpperCase() + contextName.slice(1)} cleared successfully`,
-                  type: 'success',
-                  icon: 'trash-outline',
-                  duration: 2000,
-                });
-              } catch (error) {
-                logger().error('Storage', 'Error clearing cache', {
-                  error,
-                  contextName,
-                });
-                showToast({
-                  message: `Failed to clear ${contextName}`,
-                  type: 'error',
-                });
-              } finally {
-                setIsCacheLoading(false);
-                setActiveCacheAction(null);
-              }
-            })();
-          },
-        },
-      ]
-    );
+    confirm({
+      title: 'Clear Image Cache',
+      message: `Are you sure you want to clear the ${contextName}? This will free up storage space but images will need to be downloaded again.`,
+      action: 'Clear',
+      onConfirm: () => {
+        void (async () => {
+          const actionKey = context ?? 'all';
+          try {
+            setActiveCacheAction(actionKey);
+            setIsCacheLoading(true);
+            await imageCache.clearCache(context);
+            await fetchCacheStats();
+            showToast({
+              message: `${contextName.charAt(0).toUpperCase() + contextName.slice(1)} cleared successfully`,
+              type: 'success',
+              icon: 'trash-outline',
+              duration: 2000,
+            });
+          } catch (error) {
+            logger().error('Storage', 'Error clearing cache', {
+              error,
+              contextName,
+            });
+            showToast({
+              message: `Failed to clear ${contextName}`,
+              type: 'error',
+            });
+          } finally {
+            setIsCacheLoading(false);
+            setActiveCacheAction(null);
+          }
+        })();
+      },
+    });
   };
 
   const handleRefreshCacheStats = async () => {
@@ -282,7 +294,7 @@ export default function DownloadsScreen() {
       await fetchCacheStats();
     } catch (error) {
       logger().error('Storage', 'Error refreshing cache stats', { error });
-      Alert.alert('Error', 'Failed to refresh cache stats');
+      showToast({ message: 'Failed to refresh cache stats', type: 'error' });
     } finally {
       setIsCacheLoading(false);
       setActiveCacheAction(null);
@@ -339,83 +351,84 @@ export default function DownloadsScreen() {
       if (!asset) return;
       const file = new File(asset.uri || '');
       const fileContent = await file.text();
-      const importedData = JSON.parse(fileContent);
+      let importedData: unknown;
+      try {
+        importedData = JSON.parse(fileContent);
+        assertAppBackup(importedData);
+      } catch {
+        showToast({
+          message: 'This file is not a MangaNess backup',
+          type: 'error',
+        });
+        return;
+      }
 
-      Alert.alert(
-        'Import Data',
-        'This will replace all existing data. Continue?',
-        [
-          { text: 'Cancel', style: 'cancel' },
-          {
-            text: 'Import',
-            onPress: () => {
-              void (async () => {
-                try {
-                  setIsImporting(true);
-                  await importAppData(importedData);
-                  showToast({
-                    message: 'Data imported! Please restart the app',
-                    type: 'success',
-                    icon: 'checkmark-circle',
-                    duration: 3000,
-                  });
-                } catch (error) {
-                  logger().error('Service', 'Import error', { error });
-                  showToast({
-                    message: 'Failed to import data',
-                    type: 'error',
-                  });
-                } finally {
-                  setIsImporting(false);
-                }
-              })();
-            },
-          },
-        ]
-      );
+      confirm({
+        title: 'Import Data',
+        message: 'This will replace all existing data. Continue?',
+        action: 'Import',
+        onConfirm: () => {
+          void (async () => {
+            try {
+              setIsImporting(true);
+              await importAppData(importedData);
+              showToast({
+                message: 'Data imported! Please restart the app',
+                type: 'success',
+                icon: 'checkmark-circle',
+                duration: 3000,
+              });
+            } catch (error) {
+              logger().error('Service', 'Import error', { error });
+              showToast({
+                message: 'Failed to import data',
+                type: 'error',
+              });
+            } finally {
+              setIsImporting(false);
+            }
+          })();
+        },
+      });
     } catch (error) {
       logger().error('Service', 'Import error', { error });
       showToast({
-        message: 'Failed to import data',
+        message: 'Failed to read this file',
         type: 'error',
       });
     }
   };
 
   const handleClearAppData = () => {
-    Alert.alert(
-      'Clear App Data',
-      'Are you sure you want to clear all app data? This action cannot be undone.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'OK',
-          onPress: () => {
-            void (async () => {
-              try {
-                setIsClearingData(true);
-                await clearAppData();
-                await loadDownloads();
-                showToast({
-                  message: 'All app data has been cleared',
-                  type: 'success',
-                  icon: 'checkmark-circle',
-                  duration: 2500,
-                });
-              } catch (error) {
-                logger().error('Service', 'Error clearing app data', { error });
-                showToast({
-                  message: 'Failed to clear app data',
-                  type: 'error',
-                });
-              } finally {
-                setIsClearingData(false);
-              }
-            })();
-          },
-        },
-      ]
-    );
+    confirm({
+      title: 'Clear App Data',
+      message:
+        'This removes your library, reading progress and settings, and cannot be undone. Downloaded chapters stay on this device.',
+      action: 'Clear',
+      onConfirm: () => {
+        void (async () => {
+          try {
+            setIsClearingData(true);
+            await clearAppData();
+            await loadDownloads();
+            showToast({
+              message: 'All app data has been cleared',
+              type: 'success',
+              icon: 'checkmark-circle',
+              duration: 2500,
+            });
+          } catch (error) {
+            logger().error('Service', 'Error clearing app data', { error });
+            showToast({
+              message: 'Failed to clear app data',
+              type: 'error',
+            });
+          } finally {
+            setIsClearingData(false);
+          }
+        })();
+      },
+    });
   };
 
   const handleRefreshMangaImages = async () => {
@@ -481,7 +494,7 @@ export default function DownloadsScreen() {
 
     if (searchQuery.trim()) {
       filtered = filtered.filter((manga) =>
-        manga.mangaId.toLowerCase().includes(searchQuery.toLowerCase())
+        manga.title.toLowerCase().includes(searchQuery.toLowerCase())
       );
     }
 
@@ -491,7 +504,7 @@ export default function DownloadsScreen() {
     } else if (sortBy === 'chapters') {
       sorted.sort((a, b) => b.chapterCount - a.chapterCount);
     } else if (sortBy === 'name') {
-      sorted.sort((a, b) => a.mangaId.localeCompare(b.mangaId));
+      sorted.sort((a, b) => a.title.localeCompare(b.title));
     }
 
     return sorted;
@@ -518,35 +531,38 @@ export default function DownloadsScreen() {
         <Text style={styles.title}>Downloads</Text>
       </View>
 
-      <ScrollView style={styles.scrollView}>
+      <ScrollView
+        style={styles.scrollView}
+        contentContainerStyle={{ paddingBottom: insets.bottom }}
+      >
         {/* Storage Stats */}
         {storageStats && (
           <View style={styles.statsCard}>
             <Text style={styles.statsTitle}>Storage Usage</Text>
             <View style={styles.statsRow}>
-              <Text style={styles.statsLabel}>Total Size:</Text>
+              <Text style={styles.statsLabel}>Total Size</Text>
               <Text style={styles.statsValue}>
                 {formatFileSize(storageStats.totalSize)}
               </Text>
             </View>
             <View style={styles.statsRow}>
-              <Text style={styles.statsLabel}>Total Chapters:</Text>
+              <Text style={styles.statsLabel}>Total Chapters</Text>
               <Text style={styles.statsValue}>
                 {storageStats.totalChapters}
               </Text>
             </View>
             <View style={styles.statsRow}>
-              <Text style={styles.statsLabel}>Manga Count:</Text>
+              <Text style={styles.statsLabel}>Manga Count</Text>
               <Text style={styles.statsValue}>{storageStats.mangaCount}</Text>
             </View>
             <View style={styles.statsRow}>
-              <Text style={styles.statsLabel}>Device Free Space:</Text>
+              <Text style={styles.statsLabel}>Device Free Space</Text>
               <Text style={styles.statsValue}>
                 {formatFileSize(storageStats.deviceFreeSpace)}
               </Text>
             </View>
             <View style={styles.statsRow}>
-              <Text style={styles.statsLabel}>Download Limit Remaining:</Text>
+              <Text style={styles.statsLabel}>Download Limit Remaining</Text>
               <Text style={styles.statsValue}>
                 {formatFileSize(storageStats.availableSpace)}
               </Text>
@@ -556,10 +572,159 @@ export default function DownloadsScreen() {
               <TouchableOpacity
                 style={styles.clearAllButton}
                 onPress={handleClearAll}
+                accessibilityRole="button"
               >
-                <Ionicons name="trash-outline" size={20} color="white" />
+                <Ionicons name="trash-outline" size={20} color={colors.error} />
                 <Text style={styles.clearAllText}>Clear All Downloads</Text>
               </TouchableOpacity>
+            )}
+          </View>
+        )}
+
+        {/* Manga List */}
+        {mangaDownloads.length === 0 ? (
+          <StateMessage
+            icon="download-outline"
+            title="No downloads yet"
+            message="Open a manga and use the download button above its chapters to save them here."
+          />
+        ) : (
+          <View style={styles.mangaList}>
+            <View style={styles.mangaListHeader}>
+              <Text style={styles.sectionTitle}>Downloaded Manga</Text>
+              {searchQuery.trim() ? (
+                <Text style={styles.mangaCountBadge}>
+                  {filteredAndSortedManga.length} of {mangaDownloads.length}
+                </Text>
+              ) : null}
+            </View>
+
+            {mangaDownloads.length > 1 && (
+              <View style={styles.searchAndFilterSection}>
+                <View style={styles.searchInputContainer}>
+                  <Ionicons
+                    name="search-outline"
+                    size={16}
+                    color={colors.tabIconDefault}
+                    style={styles.searchIcon}
+                  />
+                  <TextInput
+                    style={styles.searchInput}
+                    placeholder="Search manga..."
+                    placeholderTextColor={colors.tabIconDefault}
+                    value={searchQuery}
+                    onChangeText={setSearchQuery}
+                  />
+                  {searchQuery.length > 0 && (
+                    <TouchableOpacity
+                      onPress={() => setSearchQuery('')}
+                      style={styles.clearSearchButton}
+                      hitSlop={14}
+                      accessibilityRole="button"
+                      accessibilityLabel="Clear search"
+                    >
+                      <Ionicons
+                        name="close-circle"
+                        size={16}
+                        color={colors.tabIconDefault}
+                      />
+                    </TouchableOpacity>
+                  )}
+                </View>
+
+                <View style={styles.sortButtonsContainer}>
+                  {SORT_OPTIONS.map((option) => {
+                    const isActive = sortBy === option.value;
+                    return (
+                      <TouchableOpacity
+                        key={option.value}
+                        style={[
+                          styles.sortButtonSmall,
+                          isActive && styles.sortButtonSmallActive,
+                        ]}
+                        onPress={() => setSortBy(option.value)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Sort by ${option.label.toLowerCase()}`}
+                        accessibilityState={{ selected: isActive }}
+                      >
+                        <Text
+                          style={[
+                            styles.sortButtonSmallText,
+                            isActive && styles.sortButtonSmallTextActive,
+                          ]}
+                        >
+                          {option.label}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </View>
+            )}
+
+            {filteredAndSortedManga.length === 0 ? (
+              <StateMessage
+                icon="search-outline"
+                title="No results found"
+                message="Try adjusting your search query"
+              />
+            ) : (
+              <>
+                {filteredAndSortedManga.map((manga) => (
+                  <View key={manga.mangaId} style={styles.mangaCard}>
+                    <TouchableOpacity
+                      style={styles.mangaInfo}
+                      onPress={() => {
+                        navigateToMangaDetails(
+                          router,
+                          { id: manga.mangaId },
+                          'downloads'
+                        );
+                      }}
+                    >
+                      <View style={styles.mangaDetails}>
+                        <Text style={styles.mangaTitle} numberOfLines={1}>
+                          {manga.title}
+                        </Text>
+                        <Text style={styles.mangaStats}>
+                          {manga.chapterCount} chapter
+                          {manga.chapterCount !== 1 ? 's' : ''} •{' '}
+                          {formatFileSize(manga.totalSize)}
+                        </Text>
+                      </View>
+                      <Ionicons
+                        name="chevron-forward"
+                        size={20}
+                        color={colors.text}
+                      />
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={[
+                        styles.deleteButton,
+                        deletingManga.has(manga.mangaId)
+                          ? styles.deleteButtonDisabled
+                          : null,
+                      ]}
+                      onPress={() => handleDeleteManga(manga.mangaId)}
+                      disabled={deletingManga.has(manga.mangaId)}
+                    >
+                      {deletingManga.has(manga.mangaId) ? (
+                        <ActivityIndicator size="small" color={colors.error} />
+                      ) : (
+                        <>
+                          <Ionicons
+                            name="trash-outline"
+                            size={18}
+                            color={colors.error}
+                          />
+                          <Text style={styles.deleteText}>Delete</Text>
+                        </>
+                      )}
+                    </TouchableOpacity>
+                  </View>
+                ))}
+              </>
             )}
           </View>
         )}
@@ -741,12 +906,6 @@ export default function DownloadsScreen() {
             </Text>
           </View>
           <View style={styles.cardRow}>
-            <Text style={styles.cardLabel}>Search Queries</Text>
-            <Text style={styles.cardValue}>
-              {offlineCacheStats ? offlineCacheStats.searchQueriesCount : '—'}
-            </Text>
-          </View>
-          <View style={styles.cardRow}>
             <Text style={styles.cardLabel}>Cache Size</Text>
             <Text style={styles.cardValue}>
               {offlineCacheStats ? offlineCacheStats.totalSizeEstimate : '—'}
@@ -757,35 +916,33 @@ export default function DownloadsScreen() {
 
           <TouchableOpacity
             style={styles.cardAction}
-            onPress={async () => {
-              Alert.alert(
-                'Clear Offline Cache',
-                'This will remove all cached manga details, search results, and home data. Downloaded chapters will not be affected.',
-                [
-                  { text: 'Cancel', style: 'cancel' },
-                  {
-                    text: 'Clear',
-                    style: 'destructive',
-                    onPress: async () => {
-                      try {
-                        await offlineCacheService.clearAllCache();
-                        await loadDownloads();
-                        Alert.alert(
-                          'Success',
-                          'Offline cache cleared successfully.'
-                        );
-                      } catch (error) {
-                        logger().error(
-                          'Storage',
-                          'Error clearing offline cache',
-                          { error }
-                        );
-                        Alert.alert('Error', 'Failed to clear offline cache.');
-                      }
-                    },
-                  },
-                ]
-              );
+            onPress={() => {
+              confirm({
+                title: 'Clear Offline Cache',
+                message:
+                  'This will remove cached home data and the details of manga without downloads. Downloaded chapters will not be affected.',
+                action: 'Clear',
+                onConfirm: async () => {
+                  try {
+                    await offlineCacheService.clearAllCache();
+                    await loadDownloads();
+                    showToast({
+                      message: 'Offline cache cleared',
+                      type: 'success',
+                      icon: 'trash-outline',
+                      duration: 2000,
+                    });
+                  } catch (error) {
+                    logger().error('Storage', 'Error clearing offline cache', {
+                      error,
+                    });
+                    showToast({
+                      message: 'Failed to clear offline cache',
+                      type: 'error',
+                    });
+                  }
+                },
+              });
             }}
           >
             <View style={styles.cardActionContent}>
@@ -962,186 +1119,22 @@ export default function DownloadsScreen() {
             </View>
           </TouchableOpacity>
         </View>
-
-        {/* Manga List */}
-        {mangaDownloads.length === 0 ? (
-          <View style={styles.emptyContainer}>
-            <Ionicons
-              name="download-outline"
-              size={64}
-              color={colors.tabIconDefault}
-            />
-            <Text style={styles.emptyText}>No downloads yet</Text>
-            <Text style={styles.emptySubtext}>
-              Downloaded chapters will appear here
-            </Text>
-          </View>
-        ) : (
-          <View style={styles.mangaList}>
-            <View style={styles.mangaListHeader}>
-              <Text style={styles.sectionTitle}>Downloaded Manga</Text>
-              <Text style={styles.mangaCountBadge}>
-                {filteredAndSortedManga.length} of {mangaDownloads.length}
-              </Text>
-            </View>
-
-            <View style={styles.searchAndFilterSection}>
-              <View style={styles.searchInputContainer}>
-                <Ionicons
-                  name="search-outline"
-                  size={16}
-                  color={colors.tabIconDefault}
-                  style={styles.searchIcon}
-                />
-                <TextInput
-                  style={styles.searchInput}
-                  placeholder="Search manga..."
-                  placeholderTextColor={colors.tabIconDefault}
-                  value={searchQuery}
-                  onChangeText={setSearchQuery}
-                />
-                {searchQuery.length > 0 && (
-                  <TouchableOpacity
-                    onPress={() => setSearchQuery('')}
-                    style={styles.clearSearchButton}
-                  >
-                    <Ionicons
-                      name="close-circle"
-                      size={16}
-                      color={colors.tabIconDefault}
-                    />
-                  </TouchableOpacity>
-                )}
-              </View>
-
-              <View style={styles.sortButtonsContainer}>
-                <TouchableOpacity
-                  style={[
-                    styles.sortButtonSmall,
-                    sortBy === 'size' && styles.sortButtonSmallActive,
-                  ]}
-                  onPress={() => setSortBy('size')}
-                >
-                  <Text
-                    style={[
-                      styles.sortButtonSmallText,
-                      sortBy === 'size' && styles.sortButtonSmallTextActive,
-                    ]}
-                  >
-                    Size
-                  </Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[
-                    styles.sortButtonSmall,
-                    sortBy === 'chapters' && styles.sortButtonSmallActive,
-                  ]}
-                  onPress={() => setSortBy('chapters')}
-                >
-                  <Text
-                    style={[
-                      styles.sortButtonSmallText,
-                      sortBy === 'chapters' && styles.sortButtonSmallTextActive,
-                    ]}
-                  >
-                    Chapters
-                  </Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[
-                    styles.sortButtonSmall,
-                    sortBy === 'name' && styles.sortButtonSmallActive,
-                  ]}
-                  onPress={() => setSortBy('name')}
-                >
-                  <Text
-                    style={[
-                      styles.sortButtonSmallText,
-                      sortBy === 'name' && styles.sortButtonSmallTextActive,
-                    ]}
-                  >
-                    Name
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-
-            {filteredAndSortedManga.length === 0 ? (
-              <View style={styles.noResultsContainer}>
-                <Ionicons
-                  name="search-outline"
-                  size={40}
-                  color={colors.tabIconDefault}
-                />
-                <Text style={styles.noResultsText}>No results found</Text>
-                <Text style={styles.noResultsSubtext}>
-                  Try adjusting your search query
-                </Text>
-              </View>
-            ) : (
-              <>
-                {filteredAndSortedManga.map((manga) => (
-                  <View key={manga.mangaId} style={styles.mangaCard}>
-                    <TouchableOpacity
-                      style={styles.mangaInfo}
-                      onPress={() => {
-                        navigateToMangaDetails(
-                          router,
-                          { id: manga.mangaId },
-                          'downloads'
-                        );
-                      }}
-                    >
-                      <View style={styles.mangaDetails}>
-                        <Text style={styles.mangaId} numberOfLines={1}>
-                          {manga.mangaId}
-                        </Text>
-                        <Text style={styles.mangaStats}>
-                          {manga.chapterCount} chapter
-                          {manga.chapterCount !== 1 ? 's' : ''} •{' '}
-                          {formatFileSize(manga.totalSize)}
-                        </Text>
-                      </View>
-                      <Ionicons
-                        name="chevron-forward"
-                        size={20}
-                        color={colors.text}
-                      />
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                      style={[
-                        styles.deleteButton,
-                        deletingManga.has(manga.mangaId)
-                          ? styles.deleteButtonDisabled
-                          : null,
-                      ]}
-                      onPress={() => handleDeleteManga(manga.mangaId)}
-                      disabled={deletingManga.has(manga.mangaId)}
-                    >
-                      {deletingManga.has(manga.mangaId) ? (
-                        <ActivityIndicator size="small" color={colors.error} />
-                      ) : (
-                        <>
-                          <Ionicons
-                            name="trash-outline"
-                            size={18}
-                            color={colors.error}
-                          />
-                          <Text style={styles.deleteText}>Delete</Text>
-                        </>
-                      )}
-                    </TouchableOpacity>
-                  </View>
-                ))}
-              </>
-            )}
-          </View>
-        )}
       </ScrollView>
+      <AlertComponent
+        visible={isDialogVisible}
+        type="confirm"
+        onClose={() => setIsDialogVisible(false)}
+        {...dialog}
+      />
     </View>
   );
 }
+
+const SORT_OPTIONS = [
+  { value: 'size', label: 'Size' },
+  { value: 'chapters', label: 'Chapters' },
+  { value: 'name', label: 'Name' },
+] as const;
 
 const getStyles = (colors: typeof Colors.light) =>
   StyleSheet.create({
@@ -1187,18 +1180,20 @@ const getStyles = (colors: typeof Colors.light) =>
       marginBottom: 16,
     },
     statsRow: {
+      gap: 12,
       flexDirection: 'row',
       justifyContent: 'space-between',
       marginBottom: 8,
     },
     statsLabel: {
+      flexShrink: 1,
       fontSize: 14,
-      color: colors.text,
+      color: colors.secondaryText,
     },
     statsValue: {
       fontSize: 14,
       fontWeight: '600',
-      color: colors.primary,
+      color: colors.text,
     },
     card: {
       backgroundColor: colors.card,
@@ -1216,18 +1211,20 @@ const getStyles = (colors: typeof Colors.light) =>
       marginBottom: 16,
     },
     cardRow: {
+      gap: 12,
       flexDirection: 'row',
       justifyContent: 'space-between',
       marginBottom: 8,
     },
     cardLabel: {
+      flexShrink: 1,
       fontSize: 14,
-      color: colors.text,
+      color: colors.secondaryText,
     },
     cardValue: {
       fontSize: 14,
       fontWeight: '600',
-      color: colors.primary,
+      color: colors.text,
     },
     cardDivider: {
       height: 1,
@@ -1293,38 +1290,21 @@ const getStyles = (colors: typeof Colors.light) =>
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
-      backgroundColor: colors.error,
+      backgroundColor: colors.error + '12',
       paddingVertical: 14,
       paddingHorizontal: 16,
       borderRadius: 12,
-      marginTop: 20,
+      marginTop: 12,
       gap: 10,
     },
     clearAllText: {
-      color: 'white',
+      color: colors.error,
       fontSize: 16,
       fontWeight: '600',
     },
-    emptyContainer: {
-      flex: 1,
-      justifyContent: 'center',
-      alignItems: 'center',
-      padding: 24,
-      paddingVertical: 60,
-    },
-    emptyText: {
-      fontSize: 20,
-      fontWeight: '600',
-      color: colors.text,
-      marginTop: 16,
-    },
-    emptySubtext: {
-      fontSize: 14,
-      color: colors.tabIconDefault,
-      marginTop: 8,
-    },
     mangaList: {
-      padding: 16,
+      paddingHorizontal: 16,
+      paddingBottom: 4,
     },
     mangaListHeader: {
       flexDirection: 'row',
@@ -1377,39 +1357,25 @@ const getStyles = (colors: typeof Colors.light) =>
       gap: 8,
     },
     sortButtonSmall: {
-      paddingVertical: 8,
-      paddingHorizontal: 12,
-      borderRadius: 8,
+      minHeight: 44,
+      justifyContent: 'center',
+      paddingHorizontal: 16,
+      borderRadius: 22,
       borderWidth: 1,
       borderColor: colors.border,
-      backgroundColor: colors.background,
+      backgroundColor: colors.card,
     },
     sortButtonSmallActive: {
       backgroundColor: colors.primary,
       borderColor: colors.primary,
     },
     sortButtonSmallText: {
-      fontSize: 12,
+      fontSize: 14,
       fontWeight: '600',
       color: colors.tabIconDefault,
     },
     sortButtonSmallTextActive: {
-      color: colors.background,
-    },
-    noResultsContainer: {
-      alignItems: 'center',
-      paddingVertical: 40,
-    },
-    noResultsText: {
-      fontSize: 16,
-      fontWeight: '600',
-      color: colors.text,
-      marginTop: 12,
-    },
-    noResultsSubtext: {
-      fontSize: 13,
-      color: colors.tabIconDefault,
-      marginTop: 6,
+      color: colors.onPrimary,
     },
     mangaCard: {
       backgroundColor: colors.card,
@@ -1427,7 +1393,7 @@ const getStyles = (colors: typeof Colors.light) =>
     mangaDetails: {
       flex: 1,
     },
-    mangaId: {
+    mangaTitle: {
       fontSize: 16,
       fontWeight: '600',
       color: colors.text,

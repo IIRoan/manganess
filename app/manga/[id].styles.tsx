@@ -39,9 +39,10 @@ const getStyles = (colors: typeof Colors.light) =>
       padding: 20,
       backgroundColor: colors.card,
     },
-    errorText: {
-      fontSize: 18,
-      color: colors.notification,
+    emptyChaptersText: {
+      padding: 24,
+      fontSize: 15,
+      color: colors.secondaryText,
       textAlign: 'center',
     },
     fixedHeader: {
@@ -53,6 +54,13 @@ const getStyles = (colors: typeof Colors.light) =>
       flexDirection: 'row',
       justifyContent: 'space-between',
       paddingHorizontal: 20,
+    },
+    statusBarScrim: {
+      position: 'absolute',
+      top: 0,
+      left: 0,
+      right: 0,
+      backgroundColor: 'rgba(0, 0, 0, 0.5)',
     },
     bannerContainer: {
       position: 'absolute',
@@ -83,7 +91,7 @@ const getStyles = (colors: typeof Colors.light) =>
     },
     headerButton: {
       padding: 10,
-      backgroundColor: 'rgba(0, 0, 0, 0.5)',
+      backgroundColor: 'rgba(0, 0, 0, 0.6)',
       borderRadius: 20,
     },
     title: {
@@ -113,8 +121,9 @@ const getStyles = (colors: typeof Colors.light) =>
       marginBottom: 20,
     },
     statusText: {
-      color: '#fff',
+      color: colors.onPrimary,
       fontWeight: 'bold',
+      textTransform: 'capitalize',
     },
     contentContainer: {
       backgroundColor: colors.card,
@@ -123,7 +132,9 @@ const getStyles = (colors: typeof Colors.light) =>
       paddingTop: 20,
     },
     infoContainer: {
-      padding: 20,
+      paddingHorizontal: 20,
+      paddingTop: 28,
+      gap: 28,
       backgroundColor: colors.card,
       borderTopLeftRadius: 40,
       borderTopRightRadius: 40,
@@ -137,30 +148,21 @@ const getStyles = (colors: typeof Colors.light) =>
       shadowRadius: 6,
       elevation: 5,
     },
-    descriptionContainer: {
-      backgroundColor: colors.card,
-      borderRadius: 15,
-      padding: 15,
-      marginBottom: 20,
-    },
-    detailsContainer: {
-      backgroundColor: colors.card,
-      borderRadius: 15,
-      padding: 15,
-    },
     detailRow: {
       flexDirection: 'row',
+      alignItems: 'center',
       justifyContent: 'space-between',
+      gap: 16,
       marginBottom: 10,
     },
     detailLabel: {
       fontSize: 14,
-      color: colors.text,
-      opacity: 0.7,
+      color: colors.secondaryText,
     },
     detailValue: {
       fontSize: 14,
       color: colors.text,
+      flexShrink: 1,
       fontWeight: '600',
       textAlign: 'right',
     },
@@ -218,11 +220,11 @@ const getStyles = (colors: typeof Colors.light) =>
       flexShrink: 0,
     },
     chapterIconButton: {
-      width: 36,
-      height: 36,
+      width: 44,
+      height: 44,
       alignItems: 'center',
       justifyContent: 'center',
-      borderRadius: 10,
+      borderRadius: 12,
       backgroundColor: colors.background,
     },
     chapterIconButtonActive: {
@@ -246,7 +248,7 @@ const getStyles = (colors: typeof Colors.light) =>
     chapterIconButtonBadgeText: {
       fontSize: 9,
       fontWeight: '700',
-      color: colors.background,
+      color: colors.onPrimary,
     },
     chapterListModeButton: {
       flexDirection: 'row',
@@ -304,8 +306,7 @@ const getStyles = (colors: typeof Colors.light) =>
     },
     chapterRefreshProgressHint: {
       fontSize: 11,
-      color: colors.text,
-      opacity: 0.7,
+      color: colors.secondaryText,
     },
 
     // Chapter item visual styles are now self-contained in SwipeChapterItem
@@ -363,12 +364,6 @@ const getStyles = (colors: typeof Colors.light) =>
       justifyContent: 'center',
       alignItems: 'center',
     },
-    progressContainer: {
-      backgroundColor: colors.card,
-      borderRadius: 15,
-      padding: 15,
-      marginBottom: 20,
-    },
     progressHeader: {
       flexDirection: 'row',
       justifyContent: 'space-between',
@@ -399,6 +394,7 @@ const getStyles = (colors: typeof Colors.light) =>
     },
     progressStats: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       justifyContent: 'space-between',
       marginTop: 5,
     },

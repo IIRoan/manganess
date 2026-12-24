@@ -344,6 +344,41 @@ describe('useDownloadStatus', () => {
     });
   });
 
+  it('follows the service without polling it', async () => {
+    let notify!: (update: { status: DownloadStatus; progress: number }) => void;
+    mockDownloadManager.addProgressListener.mockImplementation(
+      (_id, listener) => {
+        notify = listener;
+        return () => {};
+      }
+    );
+    jest.useFakeTimers();
+    try {
+      const { result } = renderHook(() => useDownloadStatus(defaultOptions));
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(150);
+      });
+      act(() => notify({ status: DownloadStatus.DOWNLOADING, progress: 30 }));
+      expect(result.current).toMatchObject({
+        isDownloading: true,
+        progress: 30,
+      });
+      mockDownloadManager.getDownloadProgress.mockClear();
+      act(() => jest.advanceTimersByTime(10_000));
+      expect(mockDownloadManager.getDownloadProgress).toHaveBeenCalledTimes(0);
+
+      act(() => notify({ status: DownloadStatus.PAUSED, progress: 30 }));
+      expect(result.current).toMatchObject({
+        isPaused: true,
+        isDownloading: false,
+      });
+      act(() => notify({ status: DownloadStatus.CANCELLED, progress: 0 }));
+      expect(result.current.status).toBe(DownloadStatus.QUEUED);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('handles storage errors gracefully', async () => {
     mockChapterStorage.isChapterDownloaded.mockRejectedValue(
       new Error('Storage error')

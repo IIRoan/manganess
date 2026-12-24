@@ -131,55 +131,26 @@ export const useDownloadStatus = ({
     };
   }, [isActiveInSystem, isDownloaded, checkDownloaded]);
 
-  // Always listen to the download service for this chapter.
-  // The Zedux atom is not always synced on the modern download path, and the
-  // swipe DownloadButton unmounts when the row closes — so the chapter chip
-  // must get progress from the service directly.
+  // Always listen to the download service for this chapter: it reports every
+  // state change, also for downloads that never enter the queue, and the swipe
+  // DownloadButton unmounts when the row closes.
   useEffect(() => {
-    const syncServiceStatus = () => {
-      try {
-        const progress = downloadManagerService.getDownloadProgress(downloadId);
-        if (!mountedRef.current) return;
-
-        setServiceProgress((prev) => {
-          if (
-            prev?.status === progress?.status &&
-            prev?.progress === progress?.progress &&
-            prev?.estimatedTimeRemaining === progress?.estimatedTimeRemaining &&
-            prev?.downloadSpeed === progress?.downloadSpeed
-          ) {
-            return prev;
-          }
-          return progress;
-        });
-      } catch (error) {
-        log.warn('Service', 'Failed to sync download manager service status', {
-          downloadId,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
-    };
-
-    syncServiceStatus();
-
     const unsubscribe = downloadManagerService.addProgressListener(
       downloadId,
       (progress) => {
-        if (!mountedRef.current) return;
-        setServiceProgress(progress);
+        setServiceProgress(
+          progress.status === DownloadStatus.CANCELLED ? null : progress
+        );
         if (progress.status === DownloadStatus.COMPLETED) {
-          checkDownloaded();
+          // From here on the files on disk decide, also after a delete.
+          void checkDownloaded().then(() => setServiceProgress(null));
         }
       }
     );
+    setServiceProgress(downloadManagerService.getDownloadProgress(downloadId));
 
-    const intervalId = setInterval(syncServiceStatus, 500);
-
-    return () => {
-      unsubscribe();
-      clearInterval(intervalId);
-    };
-  }, [downloadId, checkDownloaded, log]);
+    return unsubscribe;
+  }, [downloadId, checkDownloaded]);
 
   // Derive status from atom state reactively
   const statusInfo: DownloadStatusInfo = (() => {

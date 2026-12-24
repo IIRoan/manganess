@@ -151,6 +151,27 @@ describe('useStartupMigration', () => {
     expect(mockRefreshBookmarks).not.toHaveBeenCalled();
   });
 
+  it('hides the modal while the rest continues in the background', async () => {
+    const continued = jest.fn();
+    (detectLegacyStorageNeeds as jest.Mock).mockResolvedValue({
+      needsMigration: true,
+    });
+    (runStartupMigration as jest.Mock).mockImplementation(
+      async (onProgress: (progress: any) => void) => {
+        onProgress({ phase: 'migrating_storage', title: 'T', message: 'M' });
+        onProgress(null);
+        continued();
+        return new Promise(() => {});
+      }
+    );
+
+    const { result } = renderHook(() => useStartupMigration());
+    await waitFor(() => expect(continued).toHaveBeenCalled());
+
+    expect(result.current.isVisible).toBe(false);
+    expect(result.current.progress).toBeNull();
+  });
+
   it('only runs migration once per app session', async () => {
     (detectLegacyStorageNeeds as jest.Mock).mockResolvedValue({
       needsMigration: true,

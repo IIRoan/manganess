@@ -23,6 +23,8 @@ jest.mock('@/services/mangaFireApi', () => ({
 jest.mock('@/services/bookmarkService', () => ({
   getMangaData: jest.fn(),
   replaceBookmark: jest.fn(),
+  resolveLastReadChapter: jest.requireActual('@/services/bookmarkService')
+    .resolveLastReadChapter,
   setMangaData: jest.fn(),
 }));
 
@@ -238,6 +240,74 @@ describe('mangaIdMigrationService', () => {
       });
     });
 
+    it('keeps the bookmark and progress already saved under the new ID', async () => {
+      const stored: Record<string, object> = {
+        'one-piece': {
+          id: 'one-piece',
+          title: 'One Piece',
+          bannerImage: 'old.jpg',
+          bookmarkStatus: null,
+          readChapters: ['1', '2'],
+          lastReadChapter: '2',
+          lastUpdated: 1,
+        },
+        '703y6': {
+          id: '703y6',
+          title: 'One Piece',
+          bannerImage: 'new.jpg',
+          bookmarkStatus: 'Reading',
+          readChapters: ['2', '3'],
+          lastReadChapter: '3',
+          lastUpdated: 2,
+        },
+      };
+      (getMangaData as jest.Mock).mockImplementation(
+        async (id: string) => stored[id] ?? null
+      );
+
+      await portLegacyMangaToNewId('one-piece', {
+        newId: '703y6',
+        title: 'One Piece',
+        bannerImage: 'new.jpg',
+      });
+
+      const [saved] = (setMangaData as jest.Mock).mock.calls[0];
+      expect(saved).toMatchObject({
+        id: '703y6',
+        bookmarkStatus: 'Reading',
+        lastReadChapter: '3',
+      });
+      expect([...saved.readChapters].sort()).toEqual(['1', '2', '3']);
+    });
+
+    it('keeps the furthest chapter of the two IDs', async () => {
+      const stored: Record<string, object> = {
+        'one-piece': {
+          bookmarkStatus: null,
+          readChapters: ['1', '40'],
+          lastReadChapter: '40',
+        },
+        '703y6': {
+          bookmarkStatus: null,
+          readChapters: ['3'],
+          lastReadChapter: '3',
+        },
+      };
+      (getMangaData as jest.Mock).mockImplementation(
+        async (id: string) => stored[id] ?? null
+      );
+
+      await portLegacyMangaToNewId('one-piece', {
+        newId: '703y6',
+        title: 'One Piece',
+        bannerImage: 'new.jpg',
+      });
+
+      expect(setMangaData).toHaveBeenCalledWith(
+        expect.objectContaining({ lastReadChapter: '40' })
+      );
+    });
+
     it('updates last-read manga when the legacy ID was active', async () => {
       (getMangaData as jest.Mock).mockResolvedValue({
         id: 'one-piece',
@@ -262,6 +332,49 @@ describe('mangaIdMigrationService', () => {
 
       expect(setMangaData).toHaveBeenCalled();
       expect(setLastReadManga).toHaveBeenCalledWith('703y6', 'One Piece', '5');
+    });
+  });
+
+  describe('when MangaFire cannot answer', () => {
+    beforeEach(async () => {
+      await AsyncStorage.clear();
+      (searchTitles as jest.Mock).mockRejectedValue(
+        new Error('Request failed with status code 429')
+      );
+    });
+
+    it('tries again later instead of giving up on the manga for good', async () => {
+      await expect(attemptLegacyMangaMigration('one-piece')).rejects.toThrow(
+        '429'
+      );
+      expect(
+        await AsyncStorage.getItem('manga_id_migration_attempts')
+      ).toBeNull();
+    });
+
+    it('tells the startup migration that the answer is not final', async () => {
+      expect(await resolveStoredMangaId('one-piece', 'One Piece')).toEqual({
+        action: 'local_only',
+        id: 'one-piece',
+        lookupFailed: true,
+      });
+    });
+
+    it('still uses a match found by another search', async () => {
+      (searchTitles as jest.Mock).mockResolvedValueOnce([
+        {
+          id: '703y6',
+          title: 'One Piece',
+          banner: 'new.jpg',
+          imageUrl: 'new.jpg',
+          link: 'https://mangafire.to/title/one-piece.703y6',
+          type: 'manga',
+        },
+      ]);
+      expect(await resolveLegacyMangaId('one-piece')).toMatchObject({
+        status: 'resolved',
+        newId: '703y6',
+      });
     });
   });
 

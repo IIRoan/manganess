@@ -13,6 +13,7 @@ jest.mock('@/utils/logger', () => ({
 jest.mock('../downloadManager', () => ({
   downloadManagerService: {
     getDownloadProgress: jest.fn(),
+    isDownloadPaused: jest.fn(() => false),
     getActiveDownloads: jest.fn().mockResolvedValue([]),
     addProgressListener: jest.fn().mockReturnValue(() => {}),
   },
@@ -48,10 +49,35 @@ describe('downloadStatusService', () => {
     mockChapterStorage.isChapterDownloaded.mockResolvedValue(false);
     mockDownloadManager.getActiveDownloads.mockResolvedValue([]);
     mockDownloadManager.getDownloadProgress.mockReturnValue(null);
+    mockDownloadManager.isDownloadPaused.mockReturnValue(false);
     mockDownloadQueue.getDownloadById.mockResolvedValue(null);
   });
 
   describe('getChapterDownloadStatus', () => {
+    // Downloads started from the chapter row never enter the queue.
+    it('sees a running download that is not in the queue', async () => {
+      mockDownloadManager.getDownloadProgress.mockReturnValue({
+        status: DownloadStatus.DOWNLOADING,
+        progress: 40,
+      });
+
+      expect(
+        await downloadStatusService.getChapterDownloadStatus('manga-1', '1')
+      ).toMatchObject({
+        status: DownloadStatus.DOWNLOADING,
+        isDownloading: true,
+        progress: 40,
+      });
+    });
+
+    it('sees a paused download that is not in the queue', async () => {
+      mockDownloadManager.isDownloadPaused.mockReturnValue(true);
+
+      expect(
+        await downloadStatusService.getChapterDownloadStatus('manga-1', '1')
+      ).toMatchObject({ status: DownloadStatus.PAUSED, isPaused: true });
+    });
+
     it('returns completed status for downloaded chapters', async () => {
       mockChapterStorage.isChapterDownloaded.mockResolvedValue(true);
 

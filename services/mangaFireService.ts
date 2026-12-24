@@ -477,6 +477,7 @@ export const fetchMangaDetails = async (
             mangaId: normalizedId,
             ...summarizeApiError(titleError),
           });
+          if (options?.shouldCancel?.()) return;
           try {
             const recovered = await recoverMangaDetailsFromTitlePage(
               normalizedId,
@@ -1184,9 +1185,10 @@ export const markChapterAsRead = async (
         const updatedReadChapters = Array.from(
           new Set([...mangaData.readChapters, chapterNumber])
         );
-        const highestChapter = Math.max(
-          ...updatedReadChapters.map((ch) => parseFloat(ch))
-        ).toString();
+        // A chapter can have a name instead of a number ("Oneshot").
+        const numbers = updatedReadChapters
+          .map((ch) => parseFloat(ch))
+          .filter(Number.isFinite);
         const shouldRefreshTitle =
           !mangaData.title ||
           mangaData.title === 'Chapter' ||
@@ -1195,7 +1197,9 @@ export const markChapterAsRead = async (
           ...mangaData,
           ...(shouldRefreshTitle ? { title: mangaTitle } : {}),
           readChapters: updatedReadChapters,
-          lastReadChapter: highestChapter,
+          lastReadChapter: numbers.length
+            ? Math.max(...numbers).toString()
+            : chapterNumber,
           lastUpdated: Date.now(),
         };
       } else {

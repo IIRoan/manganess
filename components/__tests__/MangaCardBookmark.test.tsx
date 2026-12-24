@@ -1,4 +1,4 @@
-import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 
 import MangaCard from '@/components/MangaCard';
 import {
@@ -6,6 +6,7 @@ import {
   saveBookmark,
   removeBookmark,
 } from '@/services/bookmarkService';
+import { imageCache } from '@/services/CacheImages';
 import type { MangaData } from '@/types/manga';
 
 const mockAddBookmark = jest.fn();
@@ -37,8 +38,9 @@ jest.mock('@/hooks/useBookmarks', () => ({
   }),
 }));
 
+const mockShowToast = jest.fn();
 jest.mock('@/hooks/useToast', () => ({
-  useToast: () => ({ showToast: jest.fn() }),
+  useToast: () => ({ showToast: mockShowToast }),
 }));
 
 jest.mock('@/utils/haptics', () => ({
@@ -48,10 +50,9 @@ jest.mock('@/utils/haptics', () => ({
   }),
 }));
 
-jest.mock('@/services/CacheImages', () => ({
-  useImageCache: () => null,
-  useMangaImageCache: () => null,
-}));
+jest.mock('@/services/CacheImages', () =>
+  jest.requireActual('@/services/CacheImages')
+);
 
 jest.mock('@/utils/mangaOpenNavigation', () => ({
   navigateToMangaDetails: jest.fn(),
@@ -109,7 +110,7 @@ const mockRemoveBookmark = removeBookmark as jest.MockedFunction<
   typeof removeBookmark
 >;
 
-function renderCard() {
+function renderCard(onBookmarkChange = jest.fn()) {
   return render(
     <MangaCard
       title="One Piece"
@@ -117,6 +118,7 @@ function renderCard() {
       mangaId="abc12"
       onPress={jest.fn()}
       lastReadChapter={null}
+      onBookmarkChange={onBookmarkChange}
     />
   );
 }
@@ -126,8 +128,10 @@ describe('MangaCard bookmark atom sync', () => {
     jest.clearAllMocks();
     mockBookmarks = [];
     mockGetMangaData.mockResolvedValue(null);
-    mockSaveBookmark.mockResolvedValue(undefined);
-    mockRemoveBookmark.mockResolvedValue(undefined);
+    mockSaveBookmark.mockResolvedValue(true);
+    mockRemoveBookmark.mockResolvedValue(true);
+    jest.spyOn(imageCache, 'getCachedImagePath').mockResolvedValue('a.jpg');
+    jest.spyOn(imageCache, 'validateAndUpdateCache').mockResolvedValue('b.jpg');
     mockAddBookmark.mockImplementation(async (manga: MangaData) => {
       mockBookmarks = [manga];
     });
@@ -177,8 +181,10 @@ describe('MangaCard bookmark atom sync', () => {
     ).toBeTruthy();
 
     fireEvent(firstRender.getByTestId('manga-card'), 'longPress');
-    await waitFor(() => firstRender.getByTestId('bookmark-option-Unbookmark'));
-    fireEvent.press(firstRender.getByTestId('bookmark-option-Unbookmark'));
+    await waitFor(() =>
+      firstRender.getByTestId('bookmark-option-Remove bookmark')
+    );
+    fireEvent.press(firstRender.getByTestId('bookmark-option-Remove bookmark'));
 
     await waitFor(() => {
       expect(mockRemoveBookmark).toHaveBeenCalledTimes(1);
@@ -189,5 +195,84 @@ describe('MangaCard bookmark atom sync', () => {
 
     const remounted = renderCard();
     expect(remounted.queryByTestId('manga-card-bookmark-indicator')).toBeNull();
+  });
+
+  it('does not claim a bookmark was saved when it was not', async () => {
+    mockSaveBookmark.mockResolvedValue(false);
+    const card = renderCard();
+    fireEvent(card.getByTestId('manga-card'), 'longPress');
+    fireEvent.press(await card.findByTestId('bookmark-option-Reading'));
+    await waitFor(() => expect(mockSaveBookmark).toHaveBeenCalled());
+    await act(async () => {});
+
+    expect(mockAddBookmark).not.toHaveBeenCalled();
+    expect(mockShowToast).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'success' })
+    );
+    expect(card.queryByTestId('manga-card-bookmark-indicator')).toBeNull();
+  });
+
+  it('does not claim a bookmark was removed when it was not', async () => {
+    const existing = {
+      id: 'abc12',
+      title: 'One Piece',
+      bannerImage: 'cover.jpg',
+      bookmarkStatus: 'Reading' as const,
+      readChapters: [],
+      lastUpdated: 1,
+    };
+    mockBookmarks = [existing];
+    mockGetMangaData.mockResolvedValue(existing);
+    mockRemoveBookmark.mockResolvedValue(false);
+    const card = renderCard();
+    fireEvent(card.getByTestId('manga-card'), 'longPress');
+    fireEvent.press(await card.findByTestId('bookmark-option-Remove bookmark'));
+
+    await waitFor(() =>
+      expect(mockShowToast).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'error' })
+      )
+    );
+    expect(mockShowToast).toHaveBeenCalledTimes(1);
+    expect(mockRemoveBookmarkFromList).not.toHaveBeenCalled();
+    expect(card.getByTestId('manga-card-bookmark-indicator')).toBeTruthy();
+  });
+
+  it.each(['search', 'bookmark', 'manga'] as const)(
+    'fetches the cover of a %s card once',
+    async (context) => {
+      render(
+        <MangaCard
+          title="One Piece"
+          imageUrl="cover.jpg"
+          mangaId="abc12"
+          onPress={jest.fn()}
+          lastReadChapter={null}
+          context={context}
+        />
+      );
+      await act(async () => {});
+      expect(
+        (imageCache.getCachedImagePath as jest.Mock).mock.calls.length +
+          (imageCache.validateAndUpdateCache as jest.Mock).mock.calls.length
+      ).toBe(1);
+    }
+  );
+
+  it('tells the screen around it about a new and a removed bookmark', async () => {
+    const onBookmarkChange = jest.fn();
+    const card = renderCard(onBookmarkChange);
+    fireEvent(card.getByTestId('manga-card'), 'longPress');
+    fireEvent.press(await card.findByTestId('bookmark-option-Reading'));
+    await waitFor(() =>
+      expect(onBookmarkChange).toHaveBeenLastCalledWith('abc12', 'Reading')
+    );
+
+    fireEvent(card.getByTestId('manga-card'), 'longPress');
+    fireEvent.press(await card.findByTestId('bookmark-option-Remove bookmark'));
+    await waitFor(() =>
+      expect(onBookmarkChange).toHaveBeenLastCalledWith('abc12', null)
+    );
+    expect(onBookmarkChange).toHaveBeenCalledTimes(2);
   });
 });

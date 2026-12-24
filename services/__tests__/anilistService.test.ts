@@ -495,6 +495,114 @@ describe('anilistService', () => {
       expect(results.some((r: string) => r.includes('Failed'))).toBe(true);
     });
 
+    describe('against a list that already has entries', () => {
+      const reply = (data: unknown) => ({
+        status: 200,
+        json: () => Promise.resolve({ data }),
+      });
+      const tooMany = {
+        status: 429,
+        headers: { get: () => '30' },
+        json: () =>
+          Promise.resolve({ errors: [{ message: 'Too Many Requests.' }] }),
+      };
+      const requests = () =>
+        (globalThis.fetch as jest.Mock).mock.calls.map((call) =>
+          JSON.parse(call[1].body)
+        );
+
+      beforeEach(async () => {
+        (getAuthData as jest.Mock).mockResolvedValue({
+          accessToken: 'token',
+          expiresAt: Date.now() + 100000000,
+        });
+        await AsyncStorage.setItem('bookmarkKeys', '["bookmark_m1"]');
+        (getMangaData as jest.Mock).mockResolvedValue({
+          id: 'm1',
+          title: 'Manga One',
+          bookmarkStatus: 'Reading',
+          readChapters: ['1', '2'],
+        });
+      });
+
+      it('never lowers progress made elsewhere', async () => {
+        (globalThis.fetch as jest.Mock)
+          .mockResolvedValueOnce(
+            reply({
+              Media: {
+                id: 100,
+                mediaListEntry: { status: 'PLANNING', progress: 57 },
+              },
+            })
+          )
+          .mockResolvedValueOnce(reply({ SaveMediaListEntry: {} }));
+
+        await syncAllMangaWithAniList();
+
+        expect(requests()[1].variables).toEqual({
+          mediaId: 100,
+          status: 'CURRENT',
+          progress: 57,
+        });
+      });
+
+      it('sends no update when AniList already matches', async () => {
+        (globalThis.fetch as jest.Mock).mockResolvedValue(
+          reply({
+            Media: {
+              id: 100,
+              mediaListEntry: { status: 'CURRENT', progress: 2 },
+            },
+          })
+        );
+
+        const results = await syncAllMangaWithAniList();
+
+        expect(requests()).toHaveLength(1);
+        expect(results[0]).toContain('1 succeeded');
+      });
+
+      it('reports a revoked login instead of "not found"', async () => {
+        (globalThis.fetch as jest.Mock).mockImplementation(
+          async (_url, init) =>
+            init.headers.Authorization
+              ? {
+                  status: 400,
+                  json: async () => ({
+                    errors: [{ message: 'Invalid token' }],
+                  }),
+                }
+              : reply({ Media: { id: 100 } })
+        );
+
+        const results = await syncAllMangaWithAniList();
+
+        expect(results.join()).toContain('Invalid token');
+        expect(results.join()).not.toContain('not found');
+      });
+
+      it('waits out the rate limit instead of reporting "not found"', async () => {
+        jest.useFakeTimers();
+        try {
+          (globalThis.fetch as jest.Mock)
+            .mockResolvedValueOnce(tooMany)
+            .mockResolvedValueOnce(reply({ Media: { id: 100 } }))
+            .mockResolvedValueOnce(tooMany)
+            .mockResolvedValueOnce(reply({ SaveMediaListEntry: {} }));
+
+          const sync = syncAllMangaWithAniList();
+          await jest.advanceTimersByTimeAsync(29_000);
+          expect(requests()).toHaveLength(1);
+          await jest.advanceTimersByTimeAsync(60_000);
+
+          expect((await sync)[0]).toContain('1 succeeded');
+          expect(requests()).toHaveLength(4);
+        } finally {
+          jest.useRealTimers();
+        }
+      });
+    });
+
     it('retries search when manga not found initially', async () => {
       (getAuthData as jest.Mock).mockResolvedValue({
         accessToken: 'token',

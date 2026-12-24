@@ -1,84 +1,64 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
-
-// Define a mutable colors object that can be updated at runtime
-let dynamicColors = {
+// Text colors reach 4.5:1 on both `background` and `card`.
+const DEFAULT_COLORS = {
   light: {
-    primary: '#2E8B57',
+    primary: '#27794B',
+    onPrimary: '#ffffff',
     background: '#F5F5F5',
     card: '#FFFFFF',
     text: '#333333',
     border: '#E0E0E0',
-    notification: '#FF6B6B',
-    tint: '#2E8B57',
-    tabIconDefault: '#BDBDBD',
-    tabIconSelected: '#2E8B57',
-    secondaryText: '#757575',
-    error: '#FF6B6B',
+    notification: '#C93A3A',
+    tint: '#27794B',
+    tabIconDefault: '#6B6B6B',
+    tabIconSelected: '#27794B',
+    secondaryText: '#6B6B6B',
+    error: '#C93A3A',
   },
   dark: {
     primary: '#8FBC8F',
+    onPrimary: '#000000',
     background: '#121212',
     card: '#121212',
     text: '#E0E0E0',
     border: '#333333',
     notification: '#FF6B6B',
     tint: '#3d4a3d',
-    tabIconDefault: '#757575',
+    tabIconDefault: '#9E9E9E',
     tabIconSelected: '#3d4a3d',
     secondaryText: '#BDBDBD',
     error: '#FF6B6B',
   },
 };
 
-// Export as if it were a constant - all external users see this as a normal constant
-export const Colors = dynamicColors;
+// Read `Colors[scheme]` during render: accent changes replace the scheme objects.
+export const Colors = { ...DEFAULT_COLORS };
 
 export type ColorScheme = keyof typeof Colors;
 export type ThemeColors = typeof Colors.light & typeof Colors.dark;
+
+/** Black or white, whichever is readable on the given hex color. */
+export function getContrastText(color: string): string {
+  const hex = color.replace('#', '');
+  const r = parseInt(hex.slice(0, 2), 16);
+  const g = parseInt(hex.slice(2, 4), 16);
+  const b = parseInt(hex.slice(4, 6), 16);
+  return (r * 299 + g * 587 + b * 114) / 1000 >= 128 ? '#000000' : '#ffffff';
+}
 
 // Function to update accent color at runtime
 export function updateAccentColor(
   accentColor: string | undefined,
   _colorScheme: ColorScheme = 'light'
 ): void {
-  if (accentColor) {
-    // Update light theme
-    dynamicColors.light.primary = accentColor;
-    dynamicColors.light.tint = accentColor;
-    dynamicColors.light.tabIconSelected = accentColor;
-
-    // Update dark theme
-    dynamicColors.dark.primary = accentColor;
-    dynamicColors.dark.tint = accentColor;
-    dynamicColors.dark.tabIconSelected = accentColor;
-  } else {
-    // Reset to default colors
-    dynamicColors.light.primary = '#2E8B57';
-    dynamicColors.light.tint = '#2E8B57';
-    dynamicColors.light.tabIconSelected = '#2E8B57';
-
-    dynamicColors.dark.primary = '#8FBC8F';
-    dynamicColors.dark.tint = '#3d4a3d';
-    dynamicColors.dark.tabIconSelected = '#3d4a3d';
-  }
-}
-
-// Load accent color from AsyncStorage at app startup
-export async function initializeAccentColor(): Promise<void> {
-  try {
-    const settingsStr = await AsyncStorage.getItem('app_settings');
-    if (settingsStr) {
-      const settings = JSON.parse(settingsStr);
-      if (settings.accentColor) {
-        updateAccentColor(settings.accentColor);
+  const accent = accentColor
+    ? {
+        primary: accentColor,
+        onPrimary: getContrastText(accentColor),
+        tint: accentColor,
+        tabIconSelected: accentColor,
       }
-    }
-  } catch (error) {
-    console.error('Error loading accent color:', error);
-  }
+    : {};
+  // New objects, so styles memoized on a scheme's colors are rebuilt.
+  Colors.light = { ...DEFAULT_COLORS.light, ...accent };
+  Colors.dark = { ...DEFAULT_COLORS.dark, ...accent };
 }
-
-// Initialize colors when this module is imported
-initializeAccentColor().catch((err) =>
-  console.error('Failed to initialize accent color:', err)
-);

@@ -1,6 +1,7 @@
 import {
   NATIVE_STACK_SCREEN_OPTIONS,
   isRootStackRoute,
+  needsLightStatusBarIcons,
   shouldForceRootStatusBarVisible,
 } from '../navigation';
 
@@ -19,6 +20,15 @@ describe('native navigation options', () => {
     expect(isRootStackRoute('/cloudflare')).toBe(true);
     expect(isRootStackRoute('/')).toBe(false);
     expect(isRootStackRoute('/bookmarks')).toBe(false);
+  });
+
+  it('uses light status bar icons on the manga cover and in the dark theme', () => {
+    expect(needsLightStatusBarIcons('/', 'light')).toBe(false);
+    expect(needsLightStatusBarIcons('/manga/abc12', 'light')).toBe(true);
+    expect(needsLightStatusBarIcons('/manga/abc12/chapter/1', 'light')).toBe(
+      false
+    );
+    expect(needsLightStatusBarIcons('/', 'dark')).toBe(true);
   });
 
   it('does not let the root layout hide or force the status bar on chapter routes', () => {

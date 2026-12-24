@@ -33,13 +33,14 @@ async function acquireRateLimitSlot(): Promise<void> {
     });
   }
 
-  const gap = MIN_REQUEST_GAP_MS - (Date.now() - lastDispatchAt);
-  if (gap > 0) {
+  // Claim the slot and start time before waiting, or a burst all passes at once.
+  activeRequests += 1;
+  const now = Date.now();
+  lastDispatchAt = Math.max(now, lastDispatchAt + MIN_REQUEST_GAP_MS);
+  if (lastDispatchAt > now) {
+    const gap = lastDispatchAt - now;
     await new Promise((resolve) => setTimeout(resolve, gap));
   }
-
-  activeRequests += 1;
-  lastDispatchAt = Date.now();
 }
 
 function releaseRateLimitSlot(): void {
@@ -108,13 +109,16 @@ export async function scheduleMangaFireRequest<T>(
   const promise = operation()
     .then((value) => {
       const allowCache = options.shouldCache?.(value) ?? true;
-      if (allowCache) {
+      // A forced refresh may have replaced this request; its data is newer.
+      if (allowCache && inFlight.get(key) === promise) {
         memoryCache.set(key, { value, cachedAt: Date.now() });
       }
       return value;
     })
     .finally(() => {
-      inFlight.delete(key);
+      if (inFlight.get(key) === promise) {
+        inFlight.delete(key);
+      }
     });
 
   inFlight.set(key, promise);

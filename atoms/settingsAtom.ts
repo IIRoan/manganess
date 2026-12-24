@@ -1,4 +1,4 @@
-import { atom, injectStore, injectEffect, api } from '@zedux/react';
+import { atom, injectStore, injectEffect, injectMemo, api } from '@zedux/react';
 import { SettingsAtomState } from '@/types/atoms';
 import {
   readStoredSettings,
@@ -45,6 +45,8 @@ const DEFAULT_SETTINGS: SettingsAtomState = {
  * - Provides default values for any missing fields on load
  * - Migrates legacy `searchLayout` field to `defaultLayout` automatically
  * - `updateSettings` merges partial updates, deep-merging `downloadSettings`
+ * - `loaded` resolves once the saved settings (or, if unreadable, the defaults)
+ *   are in the store; the root layout holds the splash screen until then
  *
  * Dependencies: settingsStorage
  * Persistence: AsyncStorage key `app_settings`
@@ -55,6 +57,11 @@ const DEFAULT_SETTINGS: SettingsAtomState = {
  */
 export const settingsAtom = atom('settings', () => {
   const store = injectStore<SettingsAtomState>(DEFAULT_SETTINGS);
+  const load = injectMemo(() => {
+    let finish = () => {};
+    const loaded = new Promise<void>((resolve) => (finish = resolve));
+    return { loaded, finish };
+  }, []);
 
   const normalize = (parsed: StoredSettings): SettingsAtomState => ({
     ...DEFAULT_SETTINGS,
@@ -79,7 +86,8 @@ export const settingsAtom = atom('settings', () => {
       })
       .catch((error) => {
         logger().error('Storage', 'Failed to load settings', { error });
-      });
+      })
+      .finally(load.finish);
     return () => {
       disposed = true;
       unsubscribe();
@@ -117,5 +125,5 @@ export const settingsAtom = atom('settings', () => {
     }
   };
 
-  return api(store).setExports({ updateSettings });
+  return api(store).setExports({ updateSettings, loaded: load.loaded });
 });

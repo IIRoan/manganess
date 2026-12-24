@@ -17,13 +17,13 @@ describe('ExpandableText', () => {
       <ExpandableText text="A long synopsis" initialLines={3} />
     );
 
-    expect(queryByText(/Tap to expand/)).toBeNull();
+    expect(queryByText('Show more')).toBeNull();
 
     fireEvent(requireFirst(getAllByText('A long synopsis')), 'textLayout', {
       nativeEvent: { lines: [{}, {}, {}, {}] },
     });
 
-    expect(getByText(/Tap to expand/)).toBeTruthy();
+    expect(getByText('Show more')).toBeTruthy();
   });
 
   it('does not collapse the expand control if a later layout reports fewer lines', () => {
@@ -39,6 +39,6 @@ describe('ExpandableText', () => {
       nativeEvent: { lines: [{}, {}] },
     });
 
-    expect(getByText(/Tap to expand/)).toBeTruthy();
+    expect(getByText('Show more')).toBeTruthy();
   });
 });

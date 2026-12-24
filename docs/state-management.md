@@ -25,7 +25,7 @@ EcosystemProvider (app/_layout.tsx)
 ├── toastAtom          → ephemeral, auto-hides
 ├── bookmarkListAtom   → persisted, loads all bookmarks on init
 ├── bookmarkAtomFamily → per-manga, persisted to manga_${id}
-├── downloadManagerAtom → tracks active/paused downloads
+├── downloadManagerAtom → unused; downloadManagerService is the live source
 ├── downloadQueueAtom  → observes downloadQueueService
 └── offlineCacheAtom   → persisted cache for offline browsing
 ```
@@ -260,7 +260,7 @@ const { mangaData, updateMangaData, markChaptersAsRead } =
 **File**: `atoms/downloadManagerAtom.ts`  
 **Persistence**: paused downloads to `AsyncStorage` key `download_manager_paused_contexts`
 
-Tracks active downloads, progress, and paused download contexts. Reacts to app state changes (pauses on background, resumes on foreground).
+**Not the live source.** Downloads run in `services/downloadManager.ts` and nothing feeds this atom, so it stays empty. Subscribe with `downloadManagerService.addProgressListener` (see `hooks/useDownloadStatus.ts`).
 
 **State shape**:
 
@@ -324,29 +324,16 @@ const { totalItems, activeDownloads, queuedItems, isPaused } = useQueueStatus();
 ### offlineCacheAtom
 
 **File**: `atoms/offlineCacheAtom.ts`  
-**Persistence**: multiple AsyncStorage keys (see below)
+**Persistence**: AsyncStorage key `offline_home_cache`
 
-Manages offline cache for manga details, search results, and home data. Implements stale-while-revalidate.
-
-**AsyncStorage keys**:
-
-- `offline_manga_details_cache` — manga details
-- `offline_search_cache_${query}` — search results per query
-- `offline_home_cache` — home screen data
+Holds the last home page. Fresh for 1 hour; while offline it is returned however old it is.
+Manga details, headers and search results live in `services/offlineCacheService.ts`.
 
 **Hook**: `hooks/useCachedData.ts`
 
 ```typescript
-const { cacheMangaDetails, getCachedMangaDetails, cacheSearchResults } =
-  useCachedData();
-```
-
-**Selectors**: `atoms/selectors/cacheSelectors.ts`
-
-```typescript
-const details = useCachedMangaDetails(mangaId);
-const results = useCachedSearchResults(query);
-const homeData = useCachedHomeData();
+const { homeCacheLoaded, cacheHomeData, getCachedHomeData } = useCachedData();
+await homeCacheLoaded; // storage has been read
 ```
 
 ---
@@ -363,7 +350,7 @@ const homeData = useCachedHomeData();
 | `useMangaData`        | `hooks/useMangaData.ts`        | Per-manga data + update/markRead                  |
 | `useDownloadProgress` | `hooks/useDownloadProgress.ts` | Download progress by ID                           |
 | `useDownloadQueue`    | `hooks/useDownloadQueue.ts`    | Queue control                                     |
-| `useCachedData`       | `hooks/useCachedData.ts`       | Cache read/write operations                       |
+| `useCachedData`       | `hooks/useCachedData.ts`       | Saved home page                                   |
 
 ---
 

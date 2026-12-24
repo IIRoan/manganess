@@ -1,10 +1,19 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Colors, updateAccentColor, initializeAccentColor } from '../Colors';
+import { Colors, updateAccentColor } from '../Colors';
+
+const luminance = (hex: string) => {
+  const [r, g, b] = [1, 3, 5].map((i) => {
+    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+};
+const contrast = (a: string, b: string) => {
+  const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (light! + 0.05) / (dark! + 0.05);
+};
 
 describe('Colors', () => {
-  beforeEach(async () => {
-    jest.clearAllMocks();
-    await AsyncStorage.clear();
+  beforeEach(() => {
     // Reset colors to defaults before each test
     updateAccentColor(undefined);
   });
@@ -42,10 +51,10 @@ describe('Colors', () => {
     });
 
     it('has correct default colors for light theme', () => {
-      expect(Colors.light.primary).toBe('#2E8B57');
+      expect(Colors.light.primary).toBe('#27794B');
       expect(Colors.light.background).toBe('#F5F5F5');
-      expect(Colors.light.tint).toBe('#2E8B57');
-      expect(Colors.light.tabIconSelected).toBe('#2E8B57');
+      expect(Colors.light.tint).toBe('#27794B');
+      expect(Colors.light.tabIconSelected).toBe('#27794B');
     });
 
     it('has correct default colors for dark theme', () => {
@@ -56,7 +65,32 @@ describe('Colors', () => {
     });
   });
 
+  describe.each(['light', 'dark'] as const)('%s theme contrast', (scheme) => {
+    it.each([
+      'text',
+      'secondaryText',
+      'tabIconDefault',
+      'primary',
+      'error',
+    ] as const)('%s is readable on pages and cards', (token) => {
+      const colors = Colors[scheme];
+      expect(contrast(colors[token], colors.background)).toBeGreaterThanOrEqual(
+        4.5
+      );
+      expect(contrast(colors[token], colors.card)).toBeGreaterThanOrEqual(4.5);
+    });
+  });
+
   describe('updateAccentColor', () => {
+    it.each([
+      ['#000080', '#ffffff'],
+      ['#FFFF00', '#000000'],
+    ])('puts readable text on accent %s', (accent, onPrimary) => {
+      updateAccentColor(accent);
+      expect(Colors.light.onPrimary).toBe(onPrimary);
+      expect(Colors.dark.onPrimary).toBe(onPrimary);
+    });
+
     it('updates accent colors in light theme when color is provided', () => {
       const customColor = '#FF5733';
       updateAccentColor(customColor);
@@ -75,6 +109,13 @@ describe('Colors', () => {
       expect(Colors.dark.tabIconSelected).toBe(customColor);
     });
 
+    it('replaces the color objects so styles memoized on them are rebuilt', () => {
+      const { light, dark } = Colors;
+      updateAccentColor('#FF5733');
+      expect(Colors.light).not.toBe(light);
+      expect(Colors.dark).not.toBe(dark);
+    });
+
     it('resets light theme to default colors when undefined is provided', () => {
       // First set a custom color
       updateAccentColor('#FF5733');
@@ -83,9 +124,9 @@ describe('Colors', () => {
       // Then reset
       updateAccentColor(undefined);
 
-      expect(Colors.light.primary).toBe('#2E8B57');
-      expect(Colors.light.tint).toBe('#2E8B57');
-      expect(Colors.light.tabIconSelected).toBe('#2E8B57');
+      expect(Colors.light.primary).toBe('#27794B');
+      expect(Colors.light.tint).toBe('#27794B');
+      expect(Colors.light.tabIconSelected).toBe('#27794B');
     });
 
     it('resets dark theme to default colors when undefined is provided', () => {
@@ -115,89 +156,8 @@ describe('Colors', () => {
       updateAccentColor('');
 
       // Empty string is falsy, should reset to defaults
-      expect(Colors.light.primary).toBe('#2E8B57');
+      expect(Colors.light.primary).toBe('#27794B');
       expect(Colors.dark.primary).toBe('#8FBC8F');
-    });
-  });
-
-  describe('initializeAccentColor', () => {
-    it('loads accent color from AsyncStorage settings', async () => {
-      const settings = { accentColor: '#AABBCC' };
-      await AsyncStorage.setItem('app_settings', JSON.stringify(settings));
-
-      await initializeAccentColor();
-
-      expect(Colors.light.primary).toBe('#AABBCC');
-      expect(Colors.dark.primary).toBe('#AABBCC');
-    });
-
-    it('does not update colors when settings has no accentColor', async () => {
-      // Reset to default first
-      updateAccentColor(undefined);
-      const defaultLightPrimary = Colors.light.primary;
-
-      const settings = { theme: 'dark' };
-      await AsyncStorage.setItem('app_settings', JSON.stringify(settings));
-
-      await initializeAccentColor();
-
-      expect(Colors.light.primary).toBe(defaultLightPrimary);
-    });
-
-    it('does not update colors when no settings stored', async () => {
-      updateAccentColor(undefined);
-      const defaultLightPrimary = Colors.light.primary;
-
-      await initializeAccentColor();
-
-      expect(Colors.light.primary).toBe(defaultLightPrimary);
-    });
-
-    it('handles JSON parse error gracefully', async () => {
-      const consoleSpy = jest.spyOn(console, 'error').mockImplementation();
-      await AsyncStorage.setItem('app_settings', 'invalid-json');
-
-      // Should not throw
-      await expect(initializeAccentColor()).resolves.not.toThrow();
-
-      expect(consoleSpy).toHaveBeenCalledWith(
-        'Error loading accent color:',
-        expect.any(Error)
-      );
-      consoleSpy.mockRestore();
-    });
-
-    it('handles AsyncStorage error gracefully', async () => {
-      const consoleSpy = jest.spyOn(console, 'error').mockImplementation();
-      jest
-        .spyOn(AsyncStorage, 'getItem')
-        .mockRejectedValueOnce(new Error('Storage error'));
-
-      await expect(initializeAccentColor()).resolves.not.toThrow();
-
-      expect(consoleSpy).toHaveBeenCalledWith(
-        'Error loading accent color:',
-        expect.any(Error)
-      );
-      consoleSpy.mockRestore();
-    });
-
-    it('applies accent color from settings with accentColor property', async () => {
-      const settings = {
-        theme: 'system',
-        accentColor: '#00FF00',
-        enableDebugTab: false,
-      };
-      await AsyncStorage.setItem('app_settings', JSON.stringify(settings));
-
-      await initializeAccentColor();
-
-      expect(Colors.light.primary).toBe('#00FF00');
-      expect(Colors.light.tint).toBe('#00FF00');
-      expect(Colors.light.tabIconSelected).toBe('#00FF00');
-      expect(Colors.dark.primary).toBe('#00FF00');
-      expect(Colors.dark.tint).toBe('#00FF00');
-      expect(Colors.dark.tabIconSelected).toBe('#00FF00');
     });
   });
 });

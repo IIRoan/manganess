@@ -163,7 +163,7 @@ const getStyles = (colors: typeof Colors.light) =>
       borderRadius: 8,
     },
     retryButtonText: {
-      color: colors.card,
+      color: colors.onPrimary,
       fontSize: 16,
       fontWeight: 'bold',
     },
@@ -209,7 +209,7 @@ const getStyles = (colors: typeof Colors.light) =>
       minWidth: 200,
     },
     continueButtonText: {
-      color: colors.card,
+      color: colors.onPrimary,
       fontSize: 16,
       fontWeight: 'bold',
       textAlign: 'center',

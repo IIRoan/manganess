@@ -5,7 +5,6 @@ import {
   DefaultTheme,
   ThemeProvider as NavigationThemeProvider,
 } from 'expo-router/react-navigation';
-import { useFonts } from 'expo-font';
 import { Stack, usePathname } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { useEffect, useMemo, useState } from 'react';
@@ -26,11 +25,17 @@ import { errorLogService } from '@/services/errorLogService';
 import { useMarkInteractive } from '@/hooks/useMarkInteractive';
 import Constants from 'expo-constants';
 import { downloadManagerService } from '@/services/downloadManager';
-import { createEcosystem, EcosystemProvider } from '@zedux/react';
+import {
+  createEcosystem,
+  EcosystemProvider,
+  useAtomInstance,
+} from '@zedux/react';
+import { settingsAtom } from '@/atoms/settingsAtom';
 import { StartupMigrationHost } from '@/components/StartupMigrationHost';
 import { AppUpdateHost } from '@/components/AppUpdateHost';
 import {
   NATIVE_STACK_SCREEN_OPTIONS,
+  needsLightStatusBarIcons,
   shouldForceRootStatusBarVisible,
 } from '@/constants/navigation';
 
@@ -48,6 +53,26 @@ function RootLayoutNav() {
   const stackBackground = Colors[colorSchemeName].card;
   const pathname = usePathname();
 
+  // The splash screen covers the app until the saved theme, accent color and
+  // onboarding state are known, so the first frame is already the right one.
+  const settings = useAtomInstance(settingsAtom);
+  const [isReady, setIsReady] = useState(false);
+  const [isInteractive, setIsInteractive] = useState(false);
+  useMarkInteractive(isInteractive, { from: 'appStart', metric: 'app.tti' });
+
+  useEffect(() => {
+    void settings.exports.loaded.then(() => setIsReady(true));
+  }, [settings]);
+
+  useEffect(() => {
+    if (!isReady) {
+      return;
+    }
+    void SplashScreen.hideAsync().finally(() => {
+      setIsInteractive(true);
+    });
+  }, [isReady]);
+
   // Chapter pages own status-bar visibility from reader controls. This layout
   // only restores it when leaving a chapter — never hides it from above.
   const showRootStatusBar = shouldForceRootStatusBarVisible(pathname);
@@ -63,10 +88,23 @@ function RootLayoutNav() {
     }
   }, [showRootStatusBar]);
 
+  if (!isReady) {
+    return null;
+  }
+
   return (
     <>
       {showRootStatusBar ? (
-        <StatusBar translucent backgroundColor="transparent" hidden={false} />
+        <StatusBar
+          translucent
+          backgroundColor="transparent"
+          hidden={false}
+          barStyle={
+            needsLightStatusBarIcons(pathname, colorSchemeName)
+              ? 'light-content'
+              : 'dark-content'
+          }
+        />
       ) : null}
       <NavigationThemeProvider
         value={activeTheme === 'dark' ? DarkTheme : DefaultTheme}
@@ -82,10 +120,10 @@ function RootLayoutNav() {
             <Stack.Screen name="manga/[id]" />
             <Stack.Screen
               name="manga/[id]/chapter/[chapterNumber]"
-              getId={({ params }) => {
+              dangerouslySingular={(_name, params) => {
                 // One reader screen per manga so next/prev updates in place
                 // instead of stacking animated chapter pages.
-                const mangaId = params?.id;
+                const mangaId = params.id;
                 return typeof mangaId === 'string' && mangaId
                   ? `reader-${mangaId}`
                   : undefined;
@@ -146,24 +184,6 @@ export default function RootLayout() {
         });
       });
   }, []);
-  const [loaded] = useFonts({
-    SpaceMono: require('../assets/fonts/SpaceMono-Regular.ttf'),
-  });
-  const [isInteractive, setIsInteractive] = useState(false);
-  useMarkInteractive(isInteractive, { from: 'appStart', metric: 'app.tti' });
-
-  useEffect(() => {
-    if (!loaded) {
-      return;
-    }
-    void SplashScreen.hideAsync().finally(() => {
-      setIsInteractive(true);
-    });
-  }, [loaded]);
-
-  if (!loaded) {
-    return null;
-  }
 
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: 'transparent' }}>

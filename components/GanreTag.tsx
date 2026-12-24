@@ -18,14 +18,14 @@ export const GenreTag: React.FC<GenreTagProps> = ({ genre }) => {
 
   const styles = StyleSheet.create({
     genreTag: {
-      backgroundColor: colors.primary,
+      backgroundColor: colors.primary + '18',
       borderRadius: 15,
       paddingHorizontal: 10,
       paddingVertical: 5,
       margin: 2,
     },
     genreText: {
-      color: colors.card,
+      color: colors.primary,
       fontSize: 12,
       fontWeight: '600',
     },

@@ -1,13 +1,17 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import NetInfo from '@react-native-community/netinfo';
 import { AppState, AppStateStatus } from 'react-native';
 import {
   DownloadQueueItem,
   QueueStatus,
   DownloadStatus,
   DownloadItem,
+  DownloadErrorType,
+  DownloadResult,
 } from '@/types/download';
 import { DownloadQueue } from '@/types/downloadInterfaces';
 import { isDebugEnabled } from '@/constants/env';
+import { chapterStorageService } from './chapterStorageService';
 
 // Lazy import to avoid circular dependency with batchDownloadOrchestrator
 const getOrchestrator = () =>
@@ -15,7 +19,6 @@ const getOrchestrator = () =>
 
 // Queue configuration
 const QUEUE_STORAGE_KEY = 'download_queue';
-const MAX_CONCURRENT_DOWNLOADS = 1; // Enforce 1 at a time for WebView safety
 
 interface QueueState {
   items: DownloadQueueItem[];
@@ -115,57 +118,27 @@ class DownloadQueueService implements DownloadQueue {
 
   private async setupAppStateHandling(): Promise<void> {
     AppState.addEventListener('change', this.handleAppStateChange.bind(this));
+    NetInfo.addEventListener(({ isConnected }) => {
+      if (isConnected) void this.processQueue();
+    });
   }
 
   private async handleAppStateChange(
     nextAppState: AppStateStatus
   ): Promise<void> {
     if (nextAppState === 'background') {
-      await this.persistQueueForBackground();
+      // The app may be closed before the save timer fires.
+      await this.saveQueueToStorage();
     } else if (nextAppState === 'active') {
-      await this.restoreFromBackground();
-      // Trigger processing on resume
-      if (
-        !this.state.isPaused &&
-        (this.state.items.length > 0 || this.state.activeDownloads.size > 0)
-      ) {
-        this.processQueue();
-      }
+      void this.processQueue();
     }
   }
 
-  private async persistQueueForBackground(): Promise<void> {
+  private async isOffline(): Promise<boolean> {
     try {
-      const backgroundState = {
-        items: this.state.items,
-        activeDownloads: Array.from(this.state.activeDownloads.entries()),
-        isPaused: this.state.isPaused,
-        isProcessing: this.state.isProcessing,
-        backgroundTimestamp: Date.now(),
-      };
-
-      await AsyncStorage.setItem(
-        'queue_background_state',
-        JSON.stringify(backgroundState)
-      );
-    } catch (error) {
-      console.error('Failed to persist queue for background:', error);
-    }
-  }
-
-  private async restoreFromBackground(): Promise<void> {
-    try {
-      const stored = await AsyncStorage.getItem('queue_background_state');
-      if (!stored) return;
-
-      // We don't necessarily need to restore state here because loadQueueFromStorage
-      // handles the main persistence. This is mostly for short-term backgrounding.
-      // However, to be safe, we just clear the background flag.
-      // The persistent storage is the source of truth.
-
-      await AsyncStorage.removeItem('queue_background_state');
-    } catch (error) {
-      console.error('Failed to restore from background:', error);
+      return (await NetInfo.fetch()).isConnected === false;
+    } catch {
+      return false;
     }
   }
 
@@ -315,41 +288,49 @@ class DownloadQueueService implements DownloadQueue {
         !(item.mangaId === mangaId && item.chapterNumber === chapterNumber)
     );
 
-    // If it's active, we try to cancel it
+    // The manager also keeps chapters that wait for a connection, and would
+    // continue them by itself.
     const targetId = `${mangaId}_${chapterNumber}`;
-    if (this.state.activeDownloads.has(targetId)) {
-      const downloadManagerService = this.getDownloadManagerService();
-      await downloadManagerService.cancelDownload(targetId);
-      // The cancellation will eventually trigger cleanup, but we can force remove from our map
-      this.state.activeDownloads.delete(targetId);
-    }
+    this.state.activeDownloads.delete(targetId);
+    await this.getDownloadManagerService().cancelDownload(targetId);
 
+    const removed = this.state.items.length < initialLength;
     this.scheduleSave();
     this.notifyListeners();
-    return this.state.items.length < initialLength;
+
+    // No list shows a half-finished chapter, so its pages would stay for good.
+    try {
+      if (
+        !(await chapterStorageService.isChapterDownloaded(
+          mangaId,
+          chapterNumber
+        ))
+      ) {
+        await chapterStorageService.deleteChapter(mangaId, chapterNumber);
+      }
+    } catch (error) {
+      console.warn('Failed to delete the pages of a cancelled chapter:', error);
+    }
+    return removed;
   }
 
+  /** Safe to call at any time: starts the next chapter only when it can run. */
   async processQueue(): Promise<void> {
     await this.initialize();
-    if (this.state.isPaused || this.state.isProcessing) return;
-    this.processNextItem();
-  }
-
-  private async processNextItem(): Promise<void> {
-    // Loop guard
-    if (this.state.isPaused || this.state.items.length === 0) {
-      this.state.isProcessing = false;
-      this.notifyListeners();
+    if (
+      this.state.isPaused ||
+      this.state.isProcessing ||
+      this.state.items.length === 0 ||
+      AppState.currentState === 'background'
+    ) {
       return;
     }
 
-    // Strict concurrency limit: 1 because we only have 1 hidden WebView
-    if (this.state.activeDownloads.size >= MAX_CONCURRENT_DOWNLOADS) {
-      return;
-    }
-
+    // Held until the chapter is done, so chapters run strictly one at a time.
     this.state.isProcessing = true;
-    const item = this.state.items.shift(); // Take from front
+    const item = (await this.isOffline())
+      ? undefined
+      : this.state.items.shift();
     if (!item) {
       this.state.isProcessing = false;
       return;
@@ -375,7 +356,18 @@ class DownloadQueueService implements DownloadQueue {
     this.notifyListeners();
 
     try {
-      await this.executeDownload(item);
+      const result = await this.executeDownload(item);
+      const isInterrupted = await this.wasInterrupted(result);
+      // Cancelled: not a failure, and a new batch may have started since.
+      if (!result.success && !this.state.activeDownloads.has(item.id)) return;
+      if (isInterrupted) {
+        // Not the chapter's fault: it goes first once downloads can run again.
+        this.state.items.unshift(item);
+        return;
+      }
+      if (!result.success) {
+        throw new Error(result.error?.message || 'Download failed');
+      }
 
       // Notify batch orchestrator of successful download
       getOrchestrator().handleDownloadEvent({
@@ -385,7 +377,6 @@ class DownloadQueueService implements DownloadQueue {
       });
     } catch (error) {
       console.error(`Download failed for ${item.id}`, error);
-      this.state.activeDownloads.delete(item.id);
 
       // Notify batch orchestrator of failed download
       getOrchestrator().handleDownloadEvent({
@@ -396,33 +387,35 @@ class DownloadQueueService implements DownloadQueue {
       });
     } finally {
       this.state.activeDownloads.delete(item.id);
+      this.state.isProcessing = false;
       this.scheduleSave();
       this.notifyListeners();
 
-      // Next!
-      this.state.isProcessing = false;
       // Small delay to let UI breathe and cleanup
-      setTimeout(() => this.processNextItem(), 500);
+      setTimeout(() => this.processQueue(), 500);
     }
   }
 
-  private async executeDownload(item: DownloadQueueItem): Promise<void> {
+  /** Stopped by the app going to the background or losing its connection. */
+  private async wasInterrupted({ error }: DownloadResult): Promise<boolean> {
+    if (error?.type === DownloadErrorType.CANCELLED) return error.retryable;
+    return (
+      error?.type === DownloadErrorType.NETWORK_ERROR &&
+      (await this.isOffline())
+    );
+  }
+
+  private executeDownload(item: DownloadQueueItem): Promise<DownloadResult> {
     const downloadManagerService = this.getDownloadManagerService();
 
     // Use the shared online-reader API path (MangaFireVrfHost). No per-chapter
     // WebView intercept is required — that path was unreliable and remounted.
-    const result = await downloadManagerService.downloadChapter(
+    return downloadManagerService.downloadChapter(
       item.mangaId,
       item.chapterNumber,
       item.chapterUrl,
       item.mangaTitle
     );
-
-    if (!result.success) {
-      throw new Error(result.error?.message || 'Download failed');
-    }
-
-    if (isDebugEnabled()) console.log(`Queue: Download success for ${item.id}`);
   }
 
   // --- WebView Coordination Logic (legacy host APIs kept for BatchDownloadHost) ---
@@ -581,16 +574,16 @@ class DownloadQueueService implements DownloadQueue {
       item.progress = progress;
       item.downloadedImages = dl;
       item.totalImages = total;
-      this.notifyListeners();
     }
   }
 
+  // Also called for downloads that never entered the queue (started from a row).
   async completeDownload(_id: string) {
-    // Handled in executeDownload flow
+    this.notifyListeners();
   }
 
   async failDownload(_id: string, _error: string) {
-    // Handled in executeDownload flow
+    this.notifyListeners();
   }
 
   async processQueueInBackground(): Promise<boolean> {
@@ -604,7 +597,7 @@ class DownloadQueueService implements DownloadQueue {
   }
 
   async saveRecoveryData(): Promise<void> {
-    await this.persistQueueForBackground();
+    await this.saveQueueToStorage();
   }
 
   async cleanup(): Promise<void> {

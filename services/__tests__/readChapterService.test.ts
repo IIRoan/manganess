@@ -156,6 +156,15 @@ describe('readChapterService', () => {
     expect(result.map((m) => m.id)).toEqual(['b', 'a']);
   });
 
+  it('works out the last read chapter when the record does not store it', async () => {
+    await AsyncStorage.setItem(
+      'manga_a',
+      JSON.stringify({ id: 'a', bannerImage: 'x', readChapters: ['9', '10'] })
+    );
+    const [recent] = await getRecentlyReadManga();
+    expect(recent?.lastReadChapter).toBe('10');
+  });
+
   it('reads last read manga summary', async () => {
     const meta = { id: 'x', title: 'X', chapterNumber: '3', timestamp: 10 };
     await AsyncStorage.setItem('last_read_manga', JSON.stringify(meta));
@@ -348,7 +357,53 @@ describe('readChapterService', () => {
     });
   });
 
+  it('never shows or stores NaN for chapters with a name', async () => {
+    const named = {
+      id: 'named',
+      title: 'Named',
+      bannerImage: '',
+      bookmarkStatus: null,
+      readChapters: ['Oneshot', '2', '3'],
+      lastUpdated: 1,
+    };
+    await AsyncStorage.setItem('manga_named', JSON.stringify(named));
+    getMangaData.mockResolvedValueOnce(named).mockResolvedValueOnce(named);
+    expect(await getLastReadChapter('named')).toBe('Chapter 3');
+    expect(await getLastReadChapters(['named'])).toEqual({
+      named: 'Chapter 3',
+    });
+    const { newLastReadChapter } = await markChapterAsUnread('named', '3', []);
+    expect(newLastReadChapter).toBe('2');
+  });
+
   describe('getRecentlyReadManga edge cases', () => {
+    it('reads a large library in two storage calls', async () => {
+      await AsyncStorage.multiSet(
+        Array.from({ length: 50 }, (_, index): [string, string] => [
+          `manga_m${index}`,
+          JSON.stringify({
+            id: `m${index}`,
+            title: 'T',
+            bannerImage: 'x',
+            bookmarkStatus: null,
+            readChapters: ['1'],
+            lastUpdated: index,
+          }),
+        ])
+      );
+      await AsyncStorage.multiSet([
+        ['manga_mapping_m1', '{"anilistId":1}'],
+        ['manga_broken', '{'],
+      ]);
+      jest.clearAllMocks();
+
+      const recent = await getRecentlyReadManga(3);
+
+      expect(recent.map(({ id }) => id)).toEqual(['m49', 'm48', 'm47']);
+      expect(AsyncStorage.getItem).not.toHaveBeenCalled();
+      expect(AsyncStorage.multiGet).toHaveBeenCalledTimes(1);
+    });
+
     it('filters out manga without bannerImage', async () => {
       const mangaA = {
         id: 'a',

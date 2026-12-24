@@ -31,6 +31,8 @@ jest.mock('../bookmarkService', () => ({
   setMangaData: jest.fn(),
   getMangaData: jest.fn(),
   removeBookmarkKeyFromIndex: jest.fn().mockResolvedValue(undefined),
+  resolveLastReadChapter:
+    jest.requireActual('../bookmarkService').resolveLastReadChapter,
 }));
 
 jest.mock('../mangaFireService', () => ({
@@ -39,6 +41,10 @@ jest.mock('../mangaFireService', () => ({
 
 jest.mock('../mangaIdMigrationService', () => ({
   resolveStoredMangaId: jest.fn(),
+}));
+
+jest.mock('../offlineCacheService', () => ({
+  offlineCacheService: { invalidateMemoryCache: jest.fn() },
 }));
 
 jest.mock('../CacheImages', () => ({
@@ -179,6 +185,7 @@ describe('settingsService', () => {
   });
 
   it('exports and imports raw app data', async () => {
+    await AsyncStorage.setItem('app_settings', JSON.stringify({ a: 1 }));
     await AsyncStorage.setItem('foo', JSON.stringify({ a: 1 }));
     await AsyncStorage.setItem('bar', 'baz');
 
@@ -749,6 +756,28 @@ describe('settingsService', () => {
 
       expect(result.success).toBe(false);
       expect(result.message).toContain('Migration error');
+    });
+
+    it('keeps the furthest chapter when the title already has an entry', async () => {
+      await AsyncStorage.multiSet([
+        ['bookmark_1', 'Reading'],
+        ['title_1', 'Test Manga'],
+        ['manga_1_read_chapters', JSON.stringify(['39', '40'])],
+      ]);
+      (getMangaData as jest.Mock).mockResolvedValueOnce({
+        id: '1',
+        readChapters: ['3'],
+        lastReadChapter: '3',
+      });
+
+      await migrateToNewStorage();
+
+      expect(setMangaData).toHaveBeenCalledWith(
+        expect.objectContaining({
+          readChapters: ['3', '39', '40'],
+          lastReadChapter: '40',
+        })
+      );
     });
 
     it('sets lastReadChapter from read chapters array', async () => {

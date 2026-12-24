@@ -2,11 +2,16 @@ import React from 'react';
 import { Text, StyleSheet, Animated } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useOffline } from '@/hooks/useOffline';
+import { useTheme } from '@/hooks/useTheme';
+import { Colors } from '@/constants/Colors';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { usePathname } from 'expo-router';
 
 export const OfflineIndicator: React.FC = () => {
   const { showOfflineIndicator, isOffline } = useOffline();
+  const { actualTheme } = useTheme();
+  const colors = Colors[actualTheme];
+  const textColor = isOffline ? colors.background : colors.onPrimary;
   const insets = useSafeAreaInsets();
   const opacity = React.useRef(new Animated.Value(0)).current;
   const pathname = usePathname();
@@ -21,7 +26,7 @@ export const OfflineIndicator: React.FC = () => {
       return;
     }
 
-    if (showOfflineIndicator && isOffline) {
+    if (showOfflineIndicator) {
       Animated.timing(opacity, {
         toValue: 1,
         duration: 300,
@@ -34,7 +39,7 @@ export const OfflineIndicator: React.FC = () => {
         useNativeDriver: true,
       }).start();
     }
-  }, [showOfflineIndicator, isOffline, opacity, hideOnChapterRoute]);
+  }, [showOfflineIndicator, opacity, hideOnChapterRoute]);
 
   if (hideOnChapterRoute) {
     return null;
@@ -49,8 +54,9 @@ export const OfflineIndicator: React.FC = () => {
       style={[
         styles.container,
         {
-          backgroundColor: isOffline ? '#FF6B6B' : '#4ECDC4',
-          top: insets.top + 8,
+          backgroundColor: isOffline ? colors.text : colors.primary,
+          // Above the tab bar, where it covers no title or button.
+          bottom: insets.bottom + 90,
           opacity,
         },
       ]}
@@ -59,10 +65,10 @@ export const OfflineIndicator: React.FC = () => {
       <Ionicons
         name={isOffline ? 'cloud-offline-outline' : 'cloud-done-outline'}
         size={16}
-        color="#FFFFFF"
+        color={textColor}
         style={styles.icon}
       />
-      <Text style={styles.text}>
+      <Text style={[styles.text, { color: textColor }]}>
         {isOffline ? 'Offline Mode' : 'Back Online'}
       </Text>
     </Animated.View>
@@ -89,7 +95,6 @@ const styles = StyleSheet.create({
     marginRight: 6,
   },
   text: {
-    color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '600',
   },

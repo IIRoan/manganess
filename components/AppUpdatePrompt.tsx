@@ -146,7 +146,7 @@ const getStyles = (colors: typeof Colors.light) =>
       borderRadius: 16,
       paddingHorizontal: 24,
       paddingVertical: 28,
-      backgroundColor: colors.background,
+      backgroundColor: colors.card,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: colors.border,
       alignItems: 'center',
@@ -182,7 +182,7 @@ const getStyles = (colors: typeof Colors.light) =>
       alignItems: 'center',
     },
     primaryButtonText: {
-      color: colors.card,
+      color: colors.onPrimary,
       fontSize: 16,
       fontWeight: '600',
     },

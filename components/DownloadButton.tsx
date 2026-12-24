@@ -163,15 +163,15 @@ const DownloadButton: React.FC<DownloadButtonProps> = ({
 
   const handleProgressUpdate = React.useCallback(
     (progressUpdate: DownloadProgress) => {
+      setDownloadStatus(progressUpdate.status);
       setProgress(progressUpdate.progress);
       setEstimatedTime(progressUpdate.estimatedTimeRemaining);
 
       if (progressUpdate.status === DownloadStatus.COMPLETED) {
-        setDownloadStatus(DownloadStatus.COMPLETED);
         onDownloadComplete?.();
-      } else if (progressUpdate.status === DownloadStatus.FAILED) {
-        setDownloadStatus(DownloadStatus.FAILED);
-        onDownloadError?.('Download failed');
+      } else if (progressUpdate.status !== DownloadStatus.DOWNLOADING) {
+        // Failed, paused or cancelled: the row stops showing a download.
+        onDownloadError?.(`Download ${progressUpdate.status}`);
       }
     },
     [onDownloadComplete, onDownloadError]
@@ -185,23 +185,14 @@ const DownloadButton: React.FC<DownloadButtonProps> = ({
     return () => clearTimeout(timeoutId);
   }, [loadDownloadStatus]);
 
-  useEffect(() => {
-    if (downloadStatus !== DownloadStatus.DOWNLOADING) {
-      return undefined;
-    }
-
-    const downloadId = generateDownloadId(mangaId, chapterNumber);
-    const unsubscribe = downloadManagerService.addProgressListener(
-      downloadId,
-      handleProgressUpdate
-    );
-
-    return () => {
-      if (unsubscribe) {
-        unsubscribe();
-      }
-    };
-  }, [downloadStatus, mangaId, chapterNumber, handleProgressUpdate]);
+  useEffect(
+    () =>
+      downloadManagerService.addProgressListener(
+        generateDownloadId(mangaId, chapterNumber),
+        handleProgressUpdate
+      ),
+    [mangaId, chapterNumber, handleProgressUpdate]
+  );
 
   useEffect(() => {
     const downloadId = generateDownloadId(mangaId, chapterNumber);
@@ -244,6 +235,7 @@ const DownloadButton: React.FC<DownloadButtonProps> = ({
       switch (downloadStatus) {
         case DownloadStatus.QUEUED:
         case DownloadStatus.FAILED:
+        case DownloadStatus.CANCELLED:
           await startDownload();
           break;
         case DownloadStatus.DOWNLOADING:
@@ -315,6 +307,15 @@ const DownloadButton: React.FC<DownloadButtonProps> = ({
         result.error?.type === DownloadErrorType.CANCELLED
       ) {
         setDownloadStatus(DownloadStatus.PAUSED);
+        onDownloadError?.(result.error?.message || 'Download paused');
+        if (result.error?.type !== DownloadErrorType.CANCELLED) {
+          showToast({
+            message: `Connection problem. Chapter ${chapterNumber} is paused.`,
+            type: 'warning',
+            icon: 'warning',
+            duration: 3000,
+          });
+        }
 
         if (isDebugEnabled()) {
           log.info('Service', 'Download paused during processing', {
@@ -326,6 +327,15 @@ const DownloadButton: React.FC<DownloadButtonProps> = ({
       } else {
         setDownloadStatus(DownloadStatus.FAILED);
         onDownloadError?.(result.error?.message || 'Download failed');
+        showToast({
+          message:
+            result.error?.type === DownloadErrorType.STORAGE_FULL
+              ? result.error.message
+              : `Could not download chapter ${chapterNumber}`,
+          type: 'error',
+          icon: 'alert-circle',
+          duration: 3000,
+        });
 
         if (isDebugEnabled()) {
           log.error('Service', 'Download failed', {
@@ -361,7 +371,6 @@ const DownloadButton: React.FC<DownloadButtonProps> = ({
 
   const resumeDownload = async () => {
     const downloadId = generateDownloadId(mangaId, chapterNumber);
-    await downloadManagerService.resumeDownload(downloadId);
     setDownloadStatus(DownloadStatus.DOWNLOADING);
     showToast({
       message: `Resuming download for chapter ${chapterNumber}`,
@@ -369,6 +378,9 @@ const DownloadButton: React.FC<DownloadButtonProps> = ({
       icon: 'play',
       duration: 2000,
     });
+    // Resolves when the download ends, whatever the outcome.
+    await downloadManagerService.resumeDownload(downloadId);
+    await loadDownloadStatus();
   };
 
   const handlePressIn = () => {
@@ -409,11 +421,7 @@ const DownloadButton: React.FC<DownloadButtonProps> = ({
 
   const getIconColor = () => {
     if (appearance === 'swipe') {
-      if (disabled) return 'rgba(255, 255, 255, 0.6)';
-      if (downloadStatus === DownloadStatus.FAILED) {
-        return '#ffe3e3';
-      }
-      return '#ffffff';
+      return disabled ? colors.onPrimary + '99' : colors.onPrimary;
     }
 
     if (disabled) return colors.tabIconDefault;
@@ -681,12 +689,12 @@ const getStyles = (
     statusText: {
       fontSize: size === 'small' ? 12 : size === 'large' ? 16 : 14,
       fontWeight: '600',
-      color: isSwipe ? '#ffffff' : colors.text,
+      color: isSwipe ? colors.onPrimary : colors.text,
       textAlign: 'center',
     },
     estimatedTimeText: {
       fontSize: size === 'small' ? 10 : size === 'large' ? 12 : 11,
-      color: isSwipe ? 'rgba(255, 255, 255, 0.8)' : colors.tabIconDefault,
+      color: isSwipe ? colors.onPrimary : colors.tabIconDefault,
       textAlign: 'center',
       marginTop: 2,
     },
@@ -703,18 +711,18 @@ const getStyles = (
       height: 6,
       borderRadius: 999,
       overflow: 'hidden',
-      backgroundColor: isSwipe ? 'rgba(255, 255, 255, 0.28)' : colors.border,
+      backgroundColor: isSwipe ? colors.onPrimary + '47' : colors.border,
     },
     progressFill: {
       height: '100%',
       borderRadius: 999,
-      backgroundColor: isSwipe ? '#ffffff' : colors.primary,
+      backgroundColor: isSwipe ? colors.onPrimary : colors.primary,
     },
     progressLabel: {
       fontSize: 11,
       fontWeight: '600',
       fontVariant: ['tabular-nums'],
-      color: isSwipe ? 'rgba(255, 255, 255, 0.9)' : colors.tabIconDefault,
+      color: isSwipe ? colors.onPrimary : colors.tabIconDefault,
       textAlign: 'right',
     },
   });

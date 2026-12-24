@@ -71,6 +71,8 @@ export default function OnboardingScreen() {
                 theme === option.value && styles.activeOption,
               ]}
               onPress={() => setTheme(option.value)}
+              accessibilityRole="button"
+              accessibilityState={{ selected: theme === option.value }}
             >
               <Ionicons
                 name={option.icon as any}
@@ -94,6 +96,7 @@ export default function OnboardingScreen() {
         <TouchableOpacity
           style={styles.completeButton}
           onPress={completeOnboarding}
+          accessibilityRole="button"
         >
           <Text style={styles.completeButtonText}>Get Started</Text>
         </TouchableOpacity>
@@ -106,7 +109,7 @@ const getStyles = (colors: typeof Colors.light) =>
   StyleSheet.create({
     container: {
       flex: 1,
-      backgroundColor: colors.card,
+      backgroundColor: colors.background,
     },
     contentContainer: {
       flexGrow: 1,
@@ -176,7 +179,7 @@ const getStyles = (colors: typeof Colors.light) =>
       marginTop: 24,
     },
     completeButtonText: {
-      color: colors.card,
+      color: colors.onPrimary,
       fontSize: 18,
       fontWeight: '600',
     },

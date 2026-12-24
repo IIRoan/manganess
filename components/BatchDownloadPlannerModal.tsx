@@ -11,7 +11,7 @@ import {
   Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { Colors, type ColorScheme } from '@/constants/Colors';
+import { Colors, getContrastText, type ColorScheme } from '@/constants/Colors';
 import { useTheme } from '@/hooks/useTheme';
 import type { Chapter } from '@/types';
 import {
@@ -20,6 +20,7 @@ import {
   parseChapterNumber,
   sortChaptersByNumber,
 } from '@/utils/chapterOrdering';
+import { stripChapterPrefix } from '@/utils/stripChapterPrefix';
 
 type PlannerMode = 'all' | 'upto' | 'range';
 type PlannerTab = 'download' | 'manage';
@@ -34,6 +35,9 @@ interface BatchDownloadPlannerModalProps {
   initialTab?: PlannerTab;
   isProcessing?: boolean;
 }
+
+const countLabel = (count: number): string =>
+  `${count} chapter${count === 1 ? '' : 's'}`;
 
 const sanitizeNumberInput = (value: string): string =>
   value.replace(/[^0-9.]/g, '');
@@ -139,6 +143,29 @@ const BatchDownloadPlannerModal: React.FC<BatchDownloadPlannerModalProps> = ({
     onClose();
   };
 
+  // What the current choice would really fetch, shown on the button.
+  const pendingDownloads = useMemo(() => {
+    const saved = new Set(downloadedChapters.map((chapter) => chapter.number));
+    const chosen =
+      mode === 'all'
+        ? sortedChapters
+        : mode === 'upto'
+          ? filterChaptersUpTo(sortedChapters, Number.parseFloat(upperLimit))
+          : filterChaptersInRange(
+              sortedChapters,
+              Number.parseFloat(rangeStart),
+              Number.parseFloat(rangeEnd)
+            );
+    return chosen.filter((chapter) => !saved.has(chapter.number));
+  }, [
+    downloadedChapters,
+    mode,
+    rangeEnd,
+    rangeStart,
+    sortedChapters,
+    upperLimit,
+  ]);
+
   const managedChapters = useMemo(() => {
     const sorted = [...downloadedChaptersSorted];
     sorted.sort((a, b) => {
@@ -201,7 +228,7 @@ const BatchDownloadPlannerModal: React.FC<BatchDownloadPlannerModalProps> = ({
     }
 
     if (mode === 'all') {
-      onDownloadConfirm(sortedChapters, 'Downloading all chapters');
+      onDownloadConfirm(pendingDownloads, 'Downloading all chapters');
       closeModal();
       return;
     }
@@ -223,13 +250,12 @@ const BatchDownloadPlannerModal: React.FC<BatchDownloadPlannerModalProps> = ({
         return;
       }
 
-      const selected = filterChaptersUpTo(sortedChapters, limit);
-      if (!selected.length) {
-        setError('No chapters in selected range');
+      if (!pendingDownloads.length) {
+        setError('These chapters are already saved');
         return;
       }
 
-      onDownloadConfirm(selected, `Downloading up to chapter ${limit}`);
+      onDownloadConfirm(pendingDownloads, `Downloading up to chapter ${limit}`);
       closeModal();
       return;
     }
@@ -252,16 +278,19 @@ const BatchDownloadPlannerModal: React.FC<BatchDownloadPlannerModalProps> = ({
       return;
     }
 
-    const selected = filterChaptersInRange(sortedChapters, start, end);
-    if (!selected.length) {
+    if (!filterChaptersInRange(sortedChapters, start, end).length) {
       setError('No chapters in selected range');
+      return;
+    }
+    if (!pendingDownloads.length) {
+      setError('These chapters are already saved');
       return;
     }
 
     onDownloadConfirm(
-      selected,
-      `Downloading chapters ${selected[0]!.number} to ${
-        selected[selected.length - 1]!.number
+      pendingDownloads,
+      `Downloading chapters ${pendingDownloads[0]!.number} to ${
+        pendingDownloads[pendingDownloads.length - 1]!.number
       }`
     );
     closeModal();
@@ -278,15 +307,17 @@ const BatchDownloadPlannerModal: React.FC<BatchDownloadPlannerModalProps> = ({
   const confirmLabel =
     activeTab === 'manage'
       ? selectedDeletes.size > 0
-        ? `Remove ${selectedDeletes.size}`
+        ? `Remove ${countLabel(selectedDeletes.size)}`
         : 'Remove'
-      : 'Download';
+      : pendingDownloads.length > 0
+        ? `Download ${countLabel(pendingDownloads.length)}`
+        : 'Download';
 
   const confirmDisabled =
     isProcessing ||
     (activeTab === 'manage'
       ? selectedDeletes.size === 0 || downloadedChaptersSorted.length === 0
-      : false);
+      : mode === 'all' && pendingDownloads.length === 0);
 
   const modes: Array<{ value: PlannerMode; label: string }> = [
     { value: 'all', label: 'All' },
@@ -299,6 +330,7 @@ const BatchDownloadPlannerModal: React.FC<BatchDownloadPlannerModalProps> = ({
       visible={visible}
       animationType="slide"
       transparent
+      statusBarTranslucent
       onRequestClose={closeModal}
     >
       <KeyboardAvoidingView
@@ -318,7 +350,7 @@ const BatchDownloadPlannerModal: React.FC<BatchDownloadPlannerModalProps> = ({
 
           <View style={styles.header}>
             <View style={styles.headerTextBlock}>
-              <Text style={styles.title}>Offline</Text>
+              <Text style={styles.title}>Offline chapters</Text>
               <Text style={styles.subtitle}>
                 {activeTab === 'manage'
                   ? downloadedChaptersSorted.length
@@ -332,6 +364,7 @@ const BatchDownloadPlannerModal: React.FC<BatchDownloadPlannerModalProps> = ({
             <TouchableOpacity
               onPress={closeModal}
               accessibilityRole="button"
+              accessibilityLabel="Close"
               disabled={isProcessing}
               style={styles.closeButton}
               hitSlop={8}
@@ -358,6 +391,8 @@ const BatchDownloadPlannerModal: React.FC<BatchDownloadPlannerModalProps> = ({
                       setError(null);
                     }}
                     activeOpacity={0.8}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: active }}
                   >
                     <Text
                       style={[styles.tabText, active && styles.tabTextActive]}
@@ -393,6 +428,8 @@ const BatchDownloadPlannerModal: React.FC<BatchDownloadPlannerModalProps> = ({
                           setError(null);
                         }}
                         activeOpacity={0.85}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: active }}
                       >
                         <Text
                           style={[
@@ -409,7 +446,9 @@ const BatchDownloadPlannerModal: React.FC<BatchDownloadPlannerModalProps> = ({
 
                 {mode === 'all' ? (
                   <Text style={styles.hint}>
-                    Saves every available chapter for offline reading.
+                    {pendingDownloads.length > 0
+                      ? 'Saves every available chapter for offline reading.'
+                      : 'Every available chapter is already saved.'}
                   </Text>
                 ) : null}
 
@@ -496,12 +535,18 @@ const BatchDownloadPlannerModal: React.FC<BatchDownloadPlannerModalProps> = ({
                 <View style={styles.manageList}>
                   {managedChapters.map((chapter) => {
                     const isSelected = selectedDeletes.has(chapter.number);
+                    const chapterTitle = stripChapterPrefix(
+                      chapter.title,
+                      chapter.number
+                    );
                     return (
                       <TouchableOpacity
                         key={chapter.number}
                         style={styles.manageRow}
                         onPress={() => toggleDeleteSelection(chapter.number)}
                         activeOpacity={0.7}
+                        accessibilityRole="checkbox"
+                        accessibilityState={{ checked: isSelected }}
                       >
                         <View
                           style={[
@@ -513,7 +558,7 @@ const BatchDownloadPlannerModal: React.FC<BatchDownloadPlannerModalProps> = ({
                             <Ionicons
                               name="checkmark"
                               size={12}
-                              color={colors.background}
+                              color={colors.onPrimary}
                             />
                           ) : null}
                         </View>
@@ -521,12 +566,12 @@ const BatchDownloadPlannerModal: React.FC<BatchDownloadPlannerModalProps> = ({
                           <Text style={styles.manageTitle}>
                             Chapter {chapter.number}
                           </Text>
-                          {chapter.title ? (
+                          {chapterTitle ? (
                             <Text
                               style={styles.manageSubtitle}
                               numberOfLines={1}
                             >
-                              {chapter.title}
+                              {chapterTitle}
                             </Text>
                           ) : null}
                         </View>
@@ -559,13 +604,22 @@ const BatchDownloadPlannerModal: React.FC<BatchDownloadPlannerModalProps> = ({
             <TouchableOpacity
               style={[
                 styles.primaryButton,
+                activeTab === 'manage' && styles.removeButton,
                 confirmDisabled && styles.primaryButtonDisabled,
               ]}
               onPress={handleConfirm}
               activeOpacity={0.9}
               disabled={confirmDisabled}
             >
-              <Text style={styles.primaryButtonText}>{confirmLabel}</Text>
+              <Text
+                style={[
+                  styles.primaryButtonText,
+                  activeTab === 'manage' && styles.removeButtonText,
+                  confirmDisabled && styles.primaryButtonTextDisabled,
+                ]}
+              >
+                {confirmLabel}
+              </Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -631,15 +685,15 @@ const getStyles = (colors: typeof Colors.light) =>
       borderRadius: 16,
       alignItems: 'center',
       justifyContent: 'center',
-      backgroundColor: colors.background,
     },
     tabs: {
       flexDirection: 'row',
       gap: 6,
       marginBottom: 16,
       padding: 4,
+      borderWidth: 1,
+      borderColor: colors.border,
       borderRadius: 12,
-      backgroundColor: colors.background,
     },
     tab: {
       flex: 1,
@@ -649,7 +703,7 @@ const getStyles = (colors: typeof Colors.light) =>
       borderRadius: 9,
     },
     tabActive: {
-      backgroundColor: colors.card,
+      backgroundColor: colors.primary + '18',
     },
     tabText: {
       fontSize: 13,
@@ -672,8 +726,9 @@ const getStyles = (colors: typeof Colors.light) =>
       flexDirection: 'row',
       gap: 6,
       padding: 4,
+      borderWidth: 1,
+      borderColor: colors.border,
       borderRadius: 12,
-      backgroundColor: colors.background,
     },
     segmentItem: {
       flex: 1,
@@ -691,7 +746,7 @@ const getStyles = (colors: typeof Colors.light) =>
       color: colors.tabIconDefault,
     },
     segmentTextActive: {
-      color: colors.background,
+      color: colors.onPrimary,
     },
     hint: {
       fontSize: 13,
@@ -769,7 +824,7 @@ const getStyles = (colors: typeof Colors.light) =>
       height: 20,
       borderRadius: 6,
       borderWidth: 1.5,
-      borderColor: colors.border,
+      borderColor: colors.tabIconDefault,
       alignItems: 'center',
       justifyContent: 'center',
       backgroundColor: colors.background,
@@ -822,13 +877,22 @@ const getStyles = (colors: typeof Colors.light) =>
       borderRadius: 12,
       paddingVertical: 14,
     },
+    primaryButtonText: {
+      color: colors.onPrimary,
+      fontSize: 15,
+      fontWeight: '700',
+    },
+    removeButton: {
+      backgroundColor: colors.error,
+    },
+    removeButtonText: {
+      color: getContrastText(colors.error),
+    },
     primaryButtonDisabled: {
       backgroundColor: colors.border,
     },
-    primaryButtonText: {
-      color: colors.background,
-      fontSize: 15,
-      fontWeight: '700',
+    primaryButtonTextDisabled: {
+      color: colors.tabIconDefault,
     },
   });
 

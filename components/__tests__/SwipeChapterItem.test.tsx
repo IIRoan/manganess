@@ -7,7 +7,11 @@ jest.mock('react-native-gesture-handler/ReanimatedSwipeable', () => {
   const { View } = require('react-native');
   return {
     __esModule: true,
-    default: ({ children }: any) => <View>{children}</View>,
+    default: ({ children, renderRightActions }: any) => (
+      <View testID="swipeable" renderRightActions={renderRightActions}>
+        {children}
+      </View>
+    ),
   };
 });
 
@@ -151,6 +155,35 @@ describe('SwipeableChapterItem', () => {
 
     const button = getByRole('button');
     expect(button.props.accessibilityHint).toContain('Read chapter');
+  });
+
+  it('shows a refreshed title and link for the same chapter number', () => {
+    const { getByText, getByTestId, rerender } = render(
+      <SwipeableChapterItem {...defaultProps} mangaId="m1" showDownloadButton />
+    );
+    rerender(
+      <SwipeableChapterItem
+        {...defaultProps}
+        mangaId="m1"
+        showDownloadButton
+        chapter={{
+          ...mockChapter,
+          title: 'Chapter 5: Renamed',
+          url: 'https://example.com/chapter/new-id',
+        }}
+      />
+    );
+
+    expect(getByText('Renamed')).toBeTruthy();
+    const actions = render(
+      getByTestId('swipeable').props.renderRightActions(
+        { value: 1 },
+        { value: 0 }
+      )
+    );
+    expect(
+      actions.UNSAFE_getByType('DownloadButton' as never).props
+    ).toMatchObject({ chapterUrl: 'https://example.com/chapter/new-id' });
   });
 
   it('keeps a fixed row height so FlashList does not relayout while scrolling', () => {

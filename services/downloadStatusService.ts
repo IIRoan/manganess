@@ -161,8 +161,30 @@ class DownloadStatusService {
         return status;
       }
 
-      // Check download queue status
+      // The manager knows every run, also the ones that are not in the queue.
       const downloadId = this.getCacheKey(mangaId, chapterNumber);
+      const live = downloadManagerService.getDownloadProgress(downloadId);
+      const isPaused = downloadManagerService.isDownloadPaused(downloadId);
+      if (live || isPaused) {
+        const status: ChapterDownloadStatus = {
+          mangaId,
+          chapterNumber,
+          status: isPaused ? DownloadStatus.PAUSED : DownloadStatus.DOWNLOADING,
+          isDownloaded: false,
+          isDownloading: !isPaused,
+          isQueued: false,
+          isFailed: false,
+          isPaused,
+          progress: live?.progress ?? 0,
+          estimatedTimeRemaining: live?.estimatedTimeRemaining,
+          downloadSpeed: live?.downloadSpeed,
+        };
+
+        this.setCache(cacheKey, status);
+        return status;
+      }
+
+      // Check download queue status
       const queueItem = await downloadQueueService.getDownloadById(downloadId);
 
       if (queueItem) {

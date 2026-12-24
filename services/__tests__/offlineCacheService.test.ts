@@ -11,6 +11,12 @@ jest.mock('@/services/CacheImages', () => ({
   },
 }));
 
+jest.mock('@/services/chapterStorageService', () => ({
+  chapterStorageService: {
+    getDownloadedChaptersCount: jest.fn(async () => 0),
+  },
+}));
+
 jest.mock('@/utils/logger', () => ({
   logger: () => ({
     debug: jest.fn(),
@@ -21,7 +27,8 @@ jest.mock('@/utils/logger', () => ({
 }));
 
 import { offlineCacheService } from '../offlineCacheService';
-import type { MangaDetails, MangaItem } from '@/types';
+import { chapterStorageService } from '../chapterStorageService';
+import type { MangaDetails } from '@/types';
 
 describe('offlineCacheService', () => {
   const mockMangaDetails: MangaDetails = {
@@ -40,15 +47,6 @@ describe('offlineCacheService', () => {
       { number: '1', title: 'Chapter 1', url: '/ch/1', date: '2024-01-01' },
       { number: '2', title: 'Chapter 2', url: '/ch/2', date: '2024-01-02' },
     ],
-  };
-
-  const mockMangaItem: MangaItem = {
-    id: 'manga-1',
-    title: 'Test Manga',
-    banner: 'https://example.com/banner.jpg',
-    imageUrl: 'https://example.com/cover.jpg',
-    link: '/manga/manga-1',
-    type: 'Manga',
   };
 
   beforeEach(async () => {
@@ -559,112 +557,6 @@ describe('offlineCacheService', () => {
     });
   });
 
-  describe('Search Results Caching', () => {
-    it('caches search results', async () => {
-      const results = [mockMangaItem, { ...mockMangaItem, id: 'manga-2' }];
-
-      await offlineCacheService.cacheSearchResults('test query', results);
-
-      const cached =
-        await offlineCacheService.getCachedSearchResults('test query');
-
-      expect(cached).not.toBeNull();
-      expect(cached?.query).toBe('test query');
-      expect(cached?.results).toHaveLength(2);
-    });
-
-    it('normalizes search queries', async () => {
-      const results = [mockMangaItem];
-
-      await offlineCacheService.cacheSearchResults('  TEST Query  ', results);
-
-      const cached =
-        await offlineCacheService.getCachedSearchResults('test query');
-
-      expect(cached).not.toBeNull();
-      expect(cached?.query).toBe('test query');
-    });
-
-    it('returns null for non-cached search', async () => {
-      const cached =
-        await offlineCacheService.getCachedSearchResults('unknown');
-
-      expect(cached).toBeNull();
-    });
-
-    it('limits cached searches to 10', async () => {
-      // Cache 12 different searches
-      for (let i = 0; i < 12; i++) {
-        await offlineCacheService.cacheSearchResults(`query-${i}`, [
-          mockMangaItem,
-        ]);
-      }
-
-      const allCached = await offlineCacheService.getAllCachedSearchResults();
-
-      expect(Object.keys(allCached).length).toBeLessThanOrEqual(10);
-    });
-
-    it('keeps most recent searches when limiting', async () => {
-      // Mock Date.now to return incrementing values to ensure deterministic ordering
-      let mockTime = 1000000;
-      jest.spyOn(Date, 'now').mockImplementation(() => mockTime++);
-
-      try {
-        // Cache 12 searches - each will get a unique, incrementing timestamp
-        for (let i = 0; i < 12; i++) {
-          await offlineCacheService.cacheSearchResults(`query-${i}`, [
-            mockMangaItem,
-          ]);
-        }
-
-        // The most recent search should still be cached
-        const recentCached =
-          await offlineCacheService.getCachedSearchResults('query-11');
-        expect(recentCached).not.toBeNull();
-      } finally {
-        // Restore original Date.now
-        jest.spyOn(Date, 'now').mockRestore();
-      }
-    });
-  });
-
-  describe('Home Data Caching', () => {
-    it('caches home data', async () => {
-      const mostViewed = [mockMangaItem];
-      const newReleases = [{ ...mockMangaItem, id: 'manga-2' }];
-      const featured = { ...mockMangaItem, id: 'featured' };
-
-      await offlineCacheService.cacheHomeData(
-        mostViewed,
-        newReleases,
-        featured
-      );
-
-      const cached = await offlineCacheService.getCachedHomeData();
-
-      expect(cached).not.toBeNull();
-      expect(cached?.mostViewed).toHaveLength(1);
-      expect(cached?.newReleases).toHaveLength(1);
-      expect(cached?.featuredManga?.id).toBe('featured');
-      expect(cached?.cachedAt).toBeDefined();
-    });
-
-    it('caches home data without featured manga', async () => {
-      await offlineCacheService.cacheHomeData([mockMangaItem], [], null);
-
-      const cached = await offlineCacheService.getCachedHomeData();
-
-      expect(cached?.featuredManga).toBeNull();
-    });
-
-    it('returns null when no home data cached', async () => {
-      const cached = await offlineCacheService.getCachedHomeData();
-
-      expect(cached).toBeNull();
-    });
-  });
-
   describe('Utility Methods', () => {
     it('clears all cache', async () => {
       await offlineCacheService.cacheMangaDetails(
@@ -672,20 +564,35 @@ describe('offlineCacheService', () => {
         mockMangaDetails,
         true
       );
-      await offlineCacheService.cacheSearchResults('query', [mockMangaItem]);
-      await offlineCacheService.cacheHomeData([mockMangaItem], [], null);
+      await AsyncStorage.setItem('offline_search_cache', '{}');
+      await AsyncStorage.setItem('offline_home_cache', '{}');
 
       await offlineCacheService.clearAllCache();
 
-      const mangaCache =
-        await offlineCacheService.getCachedMangaDetails('manga-1');
-      const searchCache =
-        await offlineCacheService.getCachedSearchResults('query');
-      const homeCache = await offlineCacheService.getCachedHomeData();
+      expect(
+        await offlineCacheService.getCachedMangaDetails('manga-1')
+      ).toBeNull();
+      expect(await AsyncStorage.getAllKeys()).toEqual([]);
+    });
 
-      expect(mangaCache).toBeNull();
-      expect(searchCache).toBeNull();
-      expect(homeCache).toBeNull();
+    it('keeps what downloaded chapters need to open offline', async () => {
+      for (const id of ['downloaded', 'other']) {
+        await offlineCacheService.cacheMangaDetails(id, mockMangaDetails, true);
+      }
+      const count =
+        chapterStorageService.getDownloadedChaptersCount as jest.Mock;
+      count.mockImplementation(async (id) => (id === 'downloaded' ? 2 : 0));
+
+      try {
+        await offlineCacheService.clearAllCache();
+      } finally {
+        count.mockImplementation(async () => 0);
+      }
+
+      offlineCacheService.invalidateMemoryCache();
+      expect(
+        Object.keys(await offlineCacheService.getAllCachedMangaDetails())
+      ).toEqual(['downloaded']);
     });
 
     it('returns cache stats', async () => {
@@ -699,16 +606,10 @@ describe('offlineCacheService', () => {
         mockMangaDetails,
         false
       );
-      await offlineCacheService.cacheSearchResults('query1', [mockMangaItem]);
-      await offlineCacheService.cacheSearchResults('query2', [mockMangaItem]);
-      await offlineCacheService.cacheHomeData([mockMangaItem], [], null);
-
       const stats = await offlineCacheService.getCacheStats();
 
       expect(stats.mangaCount).toBe(2);
       expect(stats.bookmarkedCount).toBe(1);
-      expect(stats.searchQueriesCount).toBe(2);
-      expect(stats.hasHomeData).toBe(true);
       expect(stats.totalSizeEstimate).toBeDefined();
     });
 
@@ -717,8 +618,6 @@ describe('offlineCacheService', () => {
 
       expect(stats.mangaCount).toBe(0);
       expect(stats.bookmarkedCount).toBe(0);
-      expect(stats.searchQueriesCount).toBe(0);
-      expect(stats.hasHomeData).toBe(false);
       // Empty objects still have some bytes when stringified
       expect(stats.totalSizeEstimate).toBeDefined();
     });
@@ -735,6 +634,256 @@ describe('offlineCacheService', () => {
 
       // Should have some size estimate
       expect(stats.totalSizeEstimate).toMatch(/\d+(\.\d+)?\s*(B|KB|MB|GB)/);
+    });
+  });
+
+  describe('Details blob on disk', () => {
+    const BLOB = 'offline_manga_cache';
+    const onDisk = async () =>
+      JSON.parse((await AsyncStorage.getItem(BLOB)) ?? '{}');
+    const HEADERS = 'offline_manga_header_cache';
+    const restart = () => offlineCacheService.invalidateMemoryCache();
+    const onDiskRaw = async () => [
+      await AsyncStorage.getItem(BLOB),
+      await AsyncStorage.getItem(HEADERS),
+    ];
+    // About 40 KB each, so 60 of them pass Android's 2 MB row limit.
+    const chapters = Array.from({ length: 400 }, (_, i) => ({
+      number: `${i + 1}`,
+      title: `Chapter ${i + 1}: A title of a normal length`,
+      url: `/chapter/${7000000 + i}`,
+      date: '12/24/2026',
+    }));
+    const fillPastTheLimit = async () => {
+      const blob = JSON.stringify(
+        Object.fromEntries(
+          Array.from({ length: 60 }, (_, i) => [
+            `m${i}`,
+            {
+              ...mockMangaDetails,
+              chapters,
+              cachedAt: i,
+              isBookmarked: i < 10,
+            },
+          ])
+        )
+      );
+      await AsyncStorage.setItem(BLOB, blob);
+      restart();
+      return blob;
+    };
+    /** Every read of these rows fails until the returned function is called. */
+    const failReads = (message: string, rows: string[]) => {
+      const mock = AsyncStorage.getItem as jest.Mock;
+      const read = mock.getMockImplementation()!;
+      mock.mockImplementation((key: string) =>
+        rows.includes(key) ? Promise.reject(new Error(message)) : read(key)
+      );
+      return () => mock.mockImplementation(read);
+    };
+    const saveNew = () =>
+      offlineCacheService.cacheMangaDetails('new', {
+        ...mockMangaDetails,
+        id: 'new',
+        title: 'New Manga',
+      });
+
+    describe.each([
+      ['details', [BLOB]],
+      ['headers', [HEADERS]],
+      ['both', [BLOB, HEADERS]],
+    ])('when reading fails for now (%s)', (_, rows) => {
+      it.each([
+        ['cacheMangaDetails', saveNew],
+        [
+          'cacheMangaHeader',
+          () =>
+            offlineCacheService.cacheMangaHeader('new', mockMangaDetails, {
+              opened: true,
+            }),
+        ],
+        [
+          'patchCachedChapterApiId',
+          () => offlineCacheService.patchCachedChapterApiId('m1', '1', '99'),
+        ],
+        [
+          'updateMangaBookmarkStatus',
+          () => offlineCacheService.updateMangaBookmarkStatus('m1', false),
+        ],
+        [
+          'removeMangaFromCache',
+          () => offlineCacheService.removeMangaFromCache('m1'),
+        ],
+      ])('%s keeps the other saved manga', async (_name, save) => {
+        await offlineCacheService.cacheMangaDetails(
+          'm1',
+          mockMangaDetails,
+          true
+        );
+        await offlineCacheService.cacheMangaDetails(
+          'm2',
+          { ...mockMangaDetails, id: 'm2', title: 'Second' },
+          true
+        );
+        restart();
+
+        const recover = failReads(
+          'database is locked (code 5 SQLITE_BUSY)',
+          rows
+        );
+        await save();
+        recover();
+
+        const [details, headers] = await onDiskRaw();
+        expect(JSON.parse(details!)).toHaveProperty('m2');
+        expect(JSON.parse(headers!)).toHaveProperty('m2');
+
+        // The next save works again and still has everything.
+        await saveNew();
+        expect(Object.keys(await onDisk())).toEqual(
+          expect.arrayContaining(['m2', 'new'])
+        );
+      });
+    });
+
+    it.each([
+      [
+        'Android 9 and later',
+        'Row too big to fit into CursorWindow requiredPos=0, totalPos=1',
+      ],
+      [
+        'older Android',
+        "Couldn't read row 0, col 0 from CursorWindow.  Make sure the Cursor is initialized correctly before accessing data from it.",
+      ],
+      ['iOS', 'Incorrect encoding of storage file: 1'],
+    ])('replaces a row that can never be read again (%s)', async (_, error) => {
+      const recover = failReads(error, [BLOB, HEADERS]);
+      await saveNew();
+      recover();
+
+      const [details, headers] = await onDiskRaw();
+      expect(Object.keys(JSON.parse(details!))).toEqual(['new']);
+      expect(Object.keys(JSON.parse(headers!))).toEqual(['new']);
+    });
+
+    it.each(['{"m1":{"title":"cut o', 'null', '"text"'])(
+      'replaces a corrupt row: %s',
+      async (corrupt) => {
+        await AsyncStorage.setItem(BLOB, corrupt);
+        await AsyncStorage.setItem(HEADERS, corrupt);
+        restart();
+
+        await saveNew();
+
+        const [details, headers] = await onDiskRaw();
+        expect(Object.keys(JSON.parse(details!))).toEqual(['new']);
+        expect(Object.keys(JSON.parse(headers!))).toEqual(['new']);
+      }
+    );
+
+    it('keeps every saved manga when one read fails', async () => {
+      await offlineCacheService.cacheMangaDetails(
+        'manga-1',
+        mockMangaDetails,
+        true
+      );
+      restart();
+      const headersBefore = await AsyncStorage.getItem(
+        'offline_manga_header_cache'
+      );
+
+      jest
+        .spyOn(AsyncStorage, 'getItem')
+        .mockRejectedValueOnce(new Error('database is locked'))
+        .mockRejectedValueOnce(new Error('database is locked'));
+      await Promise.all([
+        offlineCacheService.getAllCachedMangaDetails(),
+        offlineCacheService.getAllCachedMangaHeaders(),
+      ]);
+      await offlineCacheService.cacheMangaDetails('manga-2', {
+        ...mockMangaDetails,
+        id: 'manga-2',
+      });
+
+      expect(Object.keys(await onDisk()).sort()).toEqual([
+        'manga-1',
+        'manga-2',
+      ]);
+      expect(headersBefore).toContain('manga-1');
+      expect(
+        await AsyncStorage.getItem('offline_manga_header_cache')
+      ).toContain('"manga-1"');
+    });
+
+    it('does not rewrite the blob when a reopened manga did not change', async () => {
+      await offlineCacheService.cacheMangaDetails(
+        'manga-1',
+        mockMangaDetails,
+        true
+      );
+      jest.clearAllMocks();
+      await offlineCacheService.cacheMangaDetails(
+        'manga-1',
+        mockMangaDetails,
+        true
+      );
+
+      expect(AsyncStorage.setItem).not.toHaveBeenCalledWith(
+        BLOB,
+        expect.anything()
+      );
+    });
+
+    it('drops the oldest manga before Android can no longer read the blob', async () => {
+      const blob = await fillPastTheLimit();
+      expect(blob.length).toBeGreaterThan(2 * 1024 * 1024);
+
+      await saveNew();
+
+      const kept = Object.keys(await onDisk());
+      expect((await AsyncStorage.getItem(BLOB))!.length).toBeLessThan(
+        1.5 * 1024 * 1024
+      );
+      expect(kept).toEqual(expect.arrayContaining(['m0', 'm9', 'm59', 'new']));
+      expect(kept).not.toContain('m10');
+      expect(kept.length).toBeGreaterThan(25);
+    });
+
+    describe('with downloaded chapters', () => {
+      const downloaded = (isDownloaded: (id: string) => boolean) =>
+        (
+          chapterStorageService.getDownloadedChaptersCount as jest.Mock
+        ).mockImplementation(async (id: string) => (isDownloaded(id) ? 3 : 0));
+
+      afterEach(() => downloaded(() => false));
+
+      it('never drops a manga that can be read offline', async () => {
+        downloaded((id) => id === 'm10' || id === 'm12');
+        await fillPastTheLimit();
+
+        await saveNew();
+
+        const kept = Object.keys(await onDisk());
+        expect((await AsyncStorage.getItem(BLOB))!.length).toBeLessThan(
+          1.5 * 1024 * 1024
+        );
+        expect(kept).toEqual(expect.arrayContaining(['m10', 'm12', 'new']));
+        expect(kept).not.toContain('m11');
+      });
+
+      it('leaves the saved row alone when downloads alone fill it', async () => {
+        downloaded((id) => id !== 'm59');
+        const blob = await fillPastTheLimit();
+
+        await saveNew();
+
+        expect(await AsyncStorage.getItem(BLOB)).toBe(blob);
+        // Still there for this session, and nothing left the memory either.
+        const inMemory = await offlineCacheService.getAllCachedMangaDetails();
+        expect(Object.keys(inMemory)).toEqual(
+          expect.arrayContaining(['m0', 'm59', 'new'])
+        );
+      });
     });
   });
 
@@ -779,9 +928,7 @@ describe('offlineCacheService', () => {
       expect(stats).toEqual({
         mangaCount: 0,
         bookmarkedCount: 0,
-        searchQueriesCount: 0,
-        hasHomeData: false,
-        totalSizeEstimate: '4 B',
+        totalSizeEstimate: '2 B',
       });
     });
   });
