@@ -177,6 +177,21 @@ const manhwaNaturalSizeCache = new Map<
   { width: number; height: number }
 >();
 
+/** Learn a page's size before its row mounts, so the row never changes height. */
+function measureManhwaPage(uri: string): Promise<void> {
+  if (manhwaNaturalSizeCache.has(uri)) return Promise.resolve();
+  return new Promise((resolve) => {
+    getMangaImageSize(
+      uri,
+      (width, height) => {
+        manhwaNaturalSizeCache.set(uri, { width, height });
+        resolve();
+      },
+      () => resolve()
+    );
+  });
+}
+
 /** Vertical strip sizing: width fit by default; height/both shrink tall panels. */
 function sizeManhwaPage(
   naturalWidth: number,
@@ -243,6 +258,10 @@ const ManhwaImage = React.memo(
     const [isImageLoaded, setIsImageLoaded] = useState(false);
     const [resolvedLocalUri, setResolvedLocalUri] = useState<string | null>(
       null
+    );
+    // Already downloaded: a spinner and fade would only flash on every (re)mount.
+    const [isPredownloaded] = useState(
+      () => !!imageUri && manhwaNaturalSizeCache.has(imageUri)
     );
     const imageSource = buildMangaImageSource(imageUri);
     // Once the manual download fallback kicks in, measure the local file —
@@ -338,9 +357,10 @@ const ManhwaImage = React.memo(
               colors={Colors[colorScheme]}
               retryToken={retryToken}
               onStatusChange={handleStatusChange}
+              fadeIn={!isPredownloaded}
             />
           )}
-          {!isImageLoaded && (
+          {!isImageLoaded && !isPredownloaded && (
             <View style={getStyles(colorScheme).manhwaImageLoader}>
               <ActivityIndicator
                 size="small"
@@ -1443,6 +1463,7 @@ export default function ReadChapterScreen() {
       Image.prefetch(uri, {
         headers: MANGA_IMAGE_REQUEST_HEADERS,
       })
+        .then(() => measureManhwaPage(uri))
         .then(() => {
           if (cancelled || generation !== gatePrefetchGenerationRef.current) {
             return;
@@ -2265,6 +2286,8 @@ export default function ReadChapterScreen() {
             maxToRenderPerBatch={4}
             windowSize={5}
             removeClippedSubviews
+            // Rows above the viewport may still change height; keep the reader's place.
+            maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
             onViewableItemsChanged={handleManhwaViewableItemsChanged}
             viewabilityConfig={manhwaViewabilityConfig}
             ListFooterComponent={<View style={styles.chapterEndSpacer} />}

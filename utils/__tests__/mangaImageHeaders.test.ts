@@ -5,6 +5,11 @@ import {
   needsMangaImageHeaders,
 } from '@/utils/mangaImageHeaders';
 
+const mockLoadAsync = jest.fn();
+jest.mock('expo-image', () => ({
+  Image: { loadAsync: (...args: unknown[]) => mockLoadAsync(...args) },
+}));
+
 describe('mangaImageHeaders', () => {
   describe('needsMangaImageHeaders', () => {
     it('requires headers for MangaFire chapter CDNs', () => {
@@ -49,7 +54,7 @@ describe('mangaImageHeaders', () => {
   });
 
   describe('getMangaImageSize', () => {
-    it('uses getSizeWithHeaders for CDN urls', () => {
+    it('measures CDN urls through expo-image, then getSizeWithHeaders', async () => {
       const RN = require('react-native');
       const getSizeSpy = jest
         .spyOn(RN.Image, 'getSize')
@@ -57,17 +62,32 @@ describe('mangaImageHeaders', () => {
       const headersSpy = jest
         .spyOn(RN.Image, 'getSizeWithHeaders')
         .mockImplementation(() => undefined);
+      const uri = 'https://l1n.mfcdn1.xyz/mf/abc/h/p.jpg';
+      const release = jest.fn();
       const success = jest.fn();
       const failure = jest.fn();
+      const flush = () => new Promise((resolve) => setImmediate(resolve));
 
-      getMangaImageSize(
-        'https://l1n.mfcdn1.xyz/mf/abc/h/p.jpg',
-        success,
-        failure
-      );
+      mockLoadAsync.mockResolvedValueOnce({
+        width: 800,
+        height: 1354,
+        release,
+      });
+      getMangaImageSize(uri, success, failure);
+      await flush();
+      expect(mockLoadAsync).toHaveBeenCalledWith({
+        uri,
+        headers: MANGA_IMAGE_REQUEST_HEADERS,
+      });
+      expect(success.mock.calls).toEqual([[800, 1354]]);
+      expect(release).toHaveBeenCalledTimes(1);
+      expect(headersSpy).not.toHaveBeenCalled();
 
+      mockLoadAsync.mockRejectedValueOnce(new Error('decode failed'));
+      getMangaImageSize(uri, success, failure);
+      await flush();
       expect(headersSpy).toHaveBeenCalledWith(
-        'https://l1n.mfcdn1.xyz/mf/abc/h/p.jpg',
+        uri,
         MANGA_IMAGE_REQUEST_HEADERS,
         success,
         failure

@@ -45,6 +45,8 @@ interface ReaderRetryImageProps {
   /** Bump to force every failed page to retry (retry-all banner). */
   retryToken?: number | undefined;
   onStatusChange?: ReaderImageStatusHandler | undefined;
+  /** False when the page is already downloaded, so (re)mounting does not flash. */
+  fadeIn?: boolean;
 }
 
 /**
@@ -62,6 +64,7 @@ export default function ReaderRetryImage({
   colors,
   retryToken,
   onStatusChange,
+  fadeIn = true,
 }: ReaderRetryImageProps) {
   const [status, setStatus] = useState<ReaderImageStatus>('loading');
   const [retryKey, setRetryKey] = useState(0);
@@ -221,7 +224,7 @@ export default function ReaderRetryImage({
       style={style}
       contentFit={contentFit}
       cachePolicy={cachePolicy}
-      transition={200}
+      transition={fadeIn ? 200 : 0}
       onLoad={handleLoad}
       onError={handleError}
     />
