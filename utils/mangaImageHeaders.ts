@@ -1,4 +1,5 @@
 import { Image as RNImage } from 'react-native';
+import { Image as ExpoImage } from 'expo-image';
 import { MANGA_API_URL } from '@/constants/Config';
 
 /** Headers MangaFire CDN hosts require for chapter page images. */
@@ -62,8 +63,9 @@ export function buildMangaImageSource(
 }
 
 /**
- * Measure remote/local images. Uses getSizeWithHeaders for protected CDNs
- * because plain getSize omits Referer and receives 403.
+ * Measure remote/local images. Protected CDN images go through expo-image: it
+ * already holds the page in its cache, and the CDN answers React Native's
+ * Android getSizeWithHeaders with 403 even when the headers are right.
  */
 export function getMangaImageSize(
   uri: string,
@@ -84,10 +86,18 @@ export function getMangaImageSize(
     return;
   }
 
-  RNImage.getSizeWithHeaders(
-    uri,
-    MANGA_IMAGE_REQUEST_HEADERS,
-    success,
-    failure as ((error: any) => void) | undefined
+  ExpoImage.loadAsync({ uri, headers: MANGA_IMAGE_REQUEST_HEADERS }).then(
+    (image) => {
+      const { width, height } = image;
+      image.release();
+      success(width, height);
+    },
+    () =>
+      RNImage.getSizeWithHeaders(
+        uri,
+        MANGA_IMAGE_REQUEST_HEADERS,
+        success,
+        failure as ((error: any) => void) | undefined
+      )
   );
 }

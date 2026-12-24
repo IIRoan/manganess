@@ -516,3 +516,5 @@ jest.mock('expo-asset', () => ({
     loadAsync: jest.fn(() => Promise.resolve()),
   },
 }));
+
+jest.mock('expo-image', () => ({ Image: 'Image' }));
