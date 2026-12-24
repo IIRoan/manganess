@@ -493,6 +493,33 @@ describe('download recovery', () => {
     expect([...finishedChapters].sort()).toEqual(['1', '2']);
   });
 
+  it('starts over cleanly when a cancelled chapter is started again at once', async () => {
+    const app = await startApp();
+    let writing = 0;
+    let mostWriting = 0;
+    // The cancelled request takes a moment to let go of its file.
+    fetchPage = async (chapter, page, signal) => {
+      mostWriting = Math.max(mostWriting, ++writing);
+      await slowPage(50)(chapter, page, signal).catch(async (error) => {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        writing--;
+        throw error;
+      });
+      writing--;
+    };
+    const first = app.download('1');
+    await wait(60);
+    const atOnce = mostWriting;
+    await app.manager.cancelDownload(`${MANGA}_1`);
+    const second = app.download('1');
+    await wait(5000);
+
+    expect((await first).success).toBe(false);
+    expect((await second).success).toBe(true);
+    expect(savedPages.get('1')?.size).toBe(pagesPerChapter);
+    expect(mostWriting).toBe(atOnce);
+  });
+
   it('continues a single chapter once the connection is back', async () => {
     const app = await startApp();
     fetchPage = async () => {

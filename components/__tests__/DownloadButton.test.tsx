@@ -1,4 +1,4 @@
-import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { DownloadErrorType, DownloadStatus } from '@/types/download';
 
 const mockDownloadChapter = jest.fn();
@@ -6,6 +6,7 @@ const mockResumeDownload = jest.fn();
 const mockIsDownloadPaused = jest.fn();
 const mockGetChapterDownloadStatus = jest.fn();
 const mockShowToast = jest.fn();
+const mockAddProgressListener = jest.fn();
 
 jest.mock('@/hooks/useTheme', () => ({
   useTheme: () => ({
@@ -42,7 +43,8 @@ jest.mock('@/services/downloadManager', () => ({
   downloadManagerService: {
     downloadChapter: (...args: unknown[]) => mockDownloadChapter(...args),
     downloadChapterFromInterceptedRequest: jest.fn(),
-    addProgressListener: jest.fn(() => jest.fn()),
+    addProgressListener: (...args: unknown[]) =>
+      mockAddProgressListener(...args),
     pauseDownload: jest.fn(),
     resumeDownload: (...args: unknown[]) => mockResumeDownload(...args),
     isDownloadPaused: (...args: unknown[]) => mockIsDownloadPaused(...args),
@@ -83,6 +85,7 @@ describe('DownloadButton', () => {
   beforeEach(() => {
     jest.useFakeTimers({ advanceTimers: true });
     jest.clearAllMocks();
+    mockAddProgressListener.mockReturnValue(jest.fn());
     mockIsDownloadPaused.mockReturnValue(false);
     mockGetChapterDownloadStatus.mockResolvedValue({
       status: DownloadStatus.QUEUED,
@@ -208,6 +211,33 @@ describe('DownloadButton', () => {
         message: expect.stringContaining('No room for more downloads'),
       })
     );
+    unmount();
+  });
+
+  it('follows a download that was started elsewhere', async () => {
+    const onDownloadError = jest.fn();
+    const { getByRole, findByText, getByText, getAllByText, unmount } =
+      renderButton(onDownloadError);
+    await findByText('Download');
+    const report = (status: DownloadStatus, progress: number) =>
+      act(async () =>
+        mockAddProgressListener.mock.calls.at(-1)![1]({ status, progress })
+      );
+
+    await report(DownloadStatus.DOWNLOADING, 30);
+    expect(getAllByText('30%')).not.toHaveLength(0);
+    expect(onDownloadError).not.toHaveBeenCalled();
+
+    // Cancelled from the batch bar: the button must be usable again.
+    await report(DownloadStatus.CANCELLED, 30);
+    expect(getByText('Download')).toBeTruthy();
+    expect(onDownloadError).toHaveBeenCalledTimes(1);
+    fireEvent.press(getByRole('button'));
+    await waitFor(() => expect(mockDownloadChapter).toHaveBeenCalledTimes(1));
+
+    await report(DownloadStatus.COMPLETED, 100);
+    expect(getByText('Downloaded')).toBeTruthy();
+    expect(onDownloadError).toHaveBeenCalledTimes(1);
     unmount();
   });
 });

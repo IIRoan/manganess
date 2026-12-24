@@ -318,6 +318,34 @@ describe('manga detail screen', () => {
     ]);
   });
 
+  it('marks single chapters as unread, also when tapped quickly', async () => {
+    await storeProgress({
+      readChapters: ['1', '2', '3'],
+      lastReadChapter: '3',
+    });
+    await storeCachedDetails(details({ chapters: chapterRange(5, 1) }));
+    render(<MangaDetailScreen />);
+    await waitFor(() =>
+      expect(row(3).props.accessibilityHint).toMatch(/^Read chapter/)
+    );
+
+    const unread = screen.getAllByLabelText('Mark as unread', {
+      includeHiddenElements: true,
+    });
+    await act(async () => {
+      fireEvent.press(unread[0]!);
+      fireEvent.press(unread[1]!);
+    });
+    await settle(20);
+
+    expect((await storedProgress()).readChapters).toEqual(['1']);
+    expect(row(3).props.accessibilityHint).not.toMatch(/^Read chapter/);
+    expect(row(1).props.accessibilityHint).toMatch(/^Read chapter/);
+    expect(mockToast).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'Test Manga: Ch.3 marked unread' })
+    );
+  });
+
   it('marks chapters that were loaded after the pressed row rendered', async () => {
     await storeProgress();
     mockFetchDetails.mockImplementation(async (_id, options) => {

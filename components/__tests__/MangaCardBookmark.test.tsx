@@ -110,7 +110,7 @@ const mockRemoveBookmark = removeBookmark as jest.MockedFunction<
   typeof removeBookmark
 >;
 
-function renderCard() {
+function renderCard(onBookmarkChange = jest.fn()) {
   return render(
     <MangaCard
       title="One Piece"
@@ -118,6 +118,7 @@ function renderCard() {
       mangaId="abc12"
       onPress={jest.fn()}
       lastReadChapter={null}
+      onBookmarkChange={onBookmarkChange}
     />
   );
 }
@@ -257,4 +258,21 @@ describe('MangaCard bookmark atom sync', () => {
       ).toBe(1);
     }
   );
+
+  it('tells the screen around it about a new and a removed bookmark', async () => {
+    const onBookmarkChange = jest.fn();
+    const card = renderCard(onBookmarkChange);
+    fireEvent(card.getByTestId('manga-card'), 'longPress');
+    fireEvent.press(await card.findByTestId('bookmark-option-Reading'));
+    await waitFor(() =>
+      expect(onBookmarkChange).toHaveBeenLastCalledWith('abc12', 'Reading')
+    );
+
+    fireEvent(card.getByTestId('manga-card'), 'longPress');
+    fireEvent.press(await card.findByTestId('bookmark-option-Remove bookmark'));
+    await waitFor(() =>
+      expect(onBookmarkChange).toHaveBeenLastCalledWith('abc12', null)
+    );
+    expect(onBookmarkChange).toHaveBeenCalledTimes(2);
+  });
 });
